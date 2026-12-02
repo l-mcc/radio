@@ -35,7 +35,7 @@ HELP = '''
 
 <h3>RSPdx</h3>
 <table cellspacing="4">
-<tr><td><b>Mode</b></td><td>LSB, USB, AM, WBFM (broadcast FM)</td></tr>
+<tr><td><b>Mode</b></td><td>LSB, USB, AM, NBFM (voice FM: NOAA weather, repeaters, 2 m packet), WBFM (broadcast FM)</td></tr>
 <tr><td><b>Volume</b></td><td>0 to 1</td></tr>
 <tr><td><b>AGC</b></td><td>SSB only (AM levels itself on the carrier). Fast: back up in 100 ms; Mid: holds 0.5 s, back up in 0.5 s; Slow: holds 1 s, back up in 2 s (steadier for FT8, JS8, WSPR); Off: the gain stays where it was when you switched it off, so set the level with IF reduction. Kept in bookmarks</td></tr>
 <tr><td><b>IF reduction</b></td><td>20-59 dB; more = less gain</td></tr>
@@ -611,7 +611,7 @@ class Bookmarks:		# bookmarks.db next to shack.py: one list for every radio; a r
 ==================================================================================================================================================='''
 
 class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON lines on its stdout; same face as civ.Rig
-	MODES = ['LSB', 'USB', 'AM', 'WBFM']
+	MODES = ['LSB', 'USB', 'AM', 'NBFM', 'WBFM']
 	AGCS = {'Fast': 'fast', 'Mid': 'mid', 'Slow': 'slow', 'Off': 'off'}		# AGC box: rspdx's agc command
 	BANDWIDTHS = ['Narrow voice  1.8 kHz', 'Normal voice  2.8 kHz', 'Wide voice  3.1 kHz', 'Digital  2.8 kHz']		# bw 0-3, SSB only
 	SWITCHES = {'notch': 'RF notch', 'dab': 'DAB notch', 'hdr': 'HDR', 'digi': 'Digital out', 'wf': 'Waterfall', 'nb': 'Noise blanker', 'nr': 'Noise reduction'}		# rspdx command: button

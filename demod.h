@@ -61,4 +61,4 @@ protected:
 	Limiter lim;		// on clean
 };
 
-std::unique_ptr<Demod> make_demod(const std::string &mode, const float &vol);		// lsb, usb, am, wbfm; nullptr otherwise
+std::unique_ptr<Demod> make_demod(const std::string &mode, const float &vol);		// lsb, usb, am, nbfm, wbfm; nullptr otherwise

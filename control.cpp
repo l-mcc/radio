@@ -369,7 +369,7 @@ const Band bands[] = {		// MHz; first match wins, so ham bands come before overl
 	{5.9, 6.2, "am", "49m SW"}, {7.2, 7.6, "am", "41m SW"}, {9.4, 9.9, "am", "31m SW"}, {11.6, 12.1, "am", "25m SW"},
 	{13.57, 13.87, "am", "22m SW"}, {15.1, 15.8, "am", "19m SW"}, {17.48, 17.9, "am", "16m SW"}, {18.9, 19.02, "am", "15m SW"},
 	{21.45, 21.85, "am", "13m SW"}, {25.67, 26.1, "am", "11m SW"}, {26.965, 27.405, "am", "CB"}, {118.0, 137.0, "am", "Air"},
-	{87.5, 108.0, "wbfm", "FM"},
+	{87.5, 108.0, "wbfm", "FM"}, {162.4, 162.56, "nbfm", "WX"},
 };
 const Band* band(double mhz) {
 	for (const auto& b : bands)
@@ -396,8 +396,8 @@ bool Control::command(const std::string& line) {
 	if (op == "q" || op == "quit") return false;
 	if (op == "status") { status(); notice_ = "Settings refreshed"; return true; }
 	if (op == "help" || op == "h" || op == "?") {
-		notice_ = "f MHz | m lsb/usb/am/wbfm | v volume | if dB | lna state | ant a/b/c | hdr 0/1 | notch 0/1 | dab 0/1 | ref dB | zoom 0-2 | bw 0-3 | wf 0/1 | digi 0/1 | iq file/0 | agc off/slow/mid/fast | nb 0/1/dB | nr 0/1 | s [name] | q";
-		if (!ui_active_) fprintf(stderr, "Commands: f <MHz>, m <lsb|usb|am|wbfm>, v <volume>, g <IF-reduction> <LNA>, if <dB>, lna <state>, ant <a|b|c>, hdr <0|1>, notch <0|1>, dab <0|1>, ref <dB>, zoom <0-2>, bw <0-3>, wf <0|1>, digi <0|1>, iq <file|0>, agc <off|slow|mid|fast>, nb <0|1|8-20>, nr <0|1>, s/save [name], status, q\n");
+		notice_ = "f MHz | m lsb/usb/am/nbfm/wbfm | v volume | if dB | lna state | ant a/b/c | hdr 0/1 | notch 0/1 | dab 0/1 | ref dB | zoom 0-2 | bw 0-3 | wf 0/1 | digi 0/1 | iq file/0 | agc off/slow/mid/fast | nb 0/1/dB | nr 0/1 | s [name] | q";
+		if (!ui_active_) fprintf(stderr, "Commands: f <MHz>, m <lsb|usb|am|nbfm|wbfm>, v <volume>, g <IF-reduction> <LNA>, if <dB>, lna <state>, ant <a|b|c>, hdr <0|1>, notch <0|1>, dab <0|1>, ref <dB>, zoom <0-2>, bw <0-3>, wf <0|1>, digi <0|1>, iq <file|0>, agc <off|slow|mid|fast>, nb <0|1|8-20>, nr <0|1>, s/save [name], status, q\n");
 		return true;
 	}
 
@@ -551,7 +551,7 @@ bool Control::command(const std::string& line) {
 
 	if (op == "m") {		// the receiver builds the matching demodulator
 		std::string m;
-		if ((in >> m) && !(in >> extra) && (m == "lsb" || m == "usb" || m == "am" || m == "wbfm")) {
+		if ((in >> m) && !(in >> extra) && (m == "lsb" || m == "usb" || m == "am" || m == "nbfm" || m == "wbfm")) {
 			mode_ = m;
 			notice_ = "Mode updated";
 			status();

@@ -178,7 +178,7 @@ int main(int argc, char** argv) {
 	std::string mode = argc > 2 && !raw ? argv[2] : "";		// empty: Control picks (last save, saved at mhz, band plan)
 	float vol = 0.10f;
 	if (argc > 3 || (headless && raw) || (!mode.empty() && !make_demod(mode, vol))) {
-		fprintf(stderr, "Usage: rspdx [-w] [-n] [frequency_MHz] [lsb|usb|am|wbfm|raw]   (-n and raw both want stdout)\n");
+		fprintf(stderr, "Usage: rspdx [-w] [-n] [frequency_MHz] [lsb|usb|am|nbfm|wbfm|raw]   (-n and raw both want stdout)\n");
 		return 1;
 	}
 

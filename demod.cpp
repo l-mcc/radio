@@ -211,6 +211,52 @@ private:
 	float dc = 0;
 };
 
+class Nbfm : public Narrow {		// voice FM (NOAA, repeaters, 2 m packet): 20 kS/s, +-8 kHz channel, discriminator for 5 kHz deviation, 3 kHz voice low-pass
+public:
+	explicit Nbfm(const float &vol) : Narrow(5, vol) {
+		name = "NBFM Radio";
+		channel = firfilt_crcf_create_kaiser(taps, ch_cut, 60.0f, 0.0f);
+		firfilt_crcf_set_scale(channel, static_cast<float>(1.0 / dc_gain(taps, ch_cut)));
+		dem = freqdem_create(deviation / audio_rate);		// full deviation -> +-1
+		voice = firfilt_rrrf_create_kaiser(taps, voice_cut, 60.0f, 0.0f);
+		firfilt_rrrf_set_scale(voice, static_cast<float>(1.0 / dc_gain(taps, voice_cut)));
+	}
+	~Nbfm() override {
+		firfilt_crcf_destroy(channel);
+		freqdem_destroy(dem);
+		firfilt_rrrf_destroy(voice);
+	}
+	void process(const IQ &iq, std::vector<float> &audio) override {
+		front(iq);
+		audio.resize(iq2.size());
+		for (size_t i = 0; i < iq2.size(); ++i) {
+			firfilt_crcf_push(channel, static_cast<liquid_float_complex>(iq2[i]));
+			liquid_float_complex y;
+			firfilt_crcf_execute(channel, &y);
+			channel_power += 0.5 * std::norm(y);		// signal meter: the channel before the discriminator
+			float f;
+			freqdem_demodulate(dem, y, &f);
+			firfilt_rrrf_push(voice, f);
+			firfilt_rrrf_execute(voice, &audio[i]);		// the discriminator's hiss rises with frequency: cut it above the voice
+		}
+		channel_count += iq2.size();
+		for (float &sample : audio) {
+			dc += 0.001f * (sample - dc);		// a channel off the dial shows up as DC
+			sample = sample - dc;
+		}
+		finish(audio, vol);
+	}
+private:
+	static constexpr unsigned int taps = 81;
+	static constexpr float ch_cut = 8000.0f / 20000.0f;
+	static constexpr float voice_cut = 3000.0f / 20000.0f;
+	static constexpr float deviation = 5000.0f;
+	firfilt_crcf channel;
+	freqdem dem;
+	firfilt_rrrf voice;
+	float dc = 0;
+};
+
 class Wbfm : public Demod {		// 1 MS/s, dial to DC, 401-tap 100 kHz LPF -> 250 kS/s, discriminator, 75 us de-emphasis, 24 kHz
 public:
 	explicit Wbfm(const float &vol) : vol(vol) {
@@ -332,6 +378,7 @@ void Demod::finish(std::vector<float> &audio, float vol, bool limit, bool denois
 std::unique_ptr<Demod> make_demod(const std::string &mode, const float &vol) {
 	if (mode == "lsb" || mode == "usb") return std::make_unique<Ssb>(mode == "usb", vol);
 	if (mode == "am") return std::make_unique<Am>(vol);
+	if (mode == "nbfm") return std::make_unique<Nbfm>(vol);
 	if (mode == "wbfm") return std::make_unique<Wbfm>(vol);
 	return nullptr;
 }
