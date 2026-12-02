@@ -88,6 +88,28 @@ class DigiOut {		// decoder feed: 48 kHz s16le mono over UDP to 127.0.0.1:7355, 
 		std::vector<int16_t> pcm;
 };		// class DigiOut
 
+class Squelch {		// the speaker's gate: opens when the channel's level (the signal meter, dBFS, over 20 ms) reaches sq_db, closes 2 dB under it after a 300 ms hang; 5 ms fades, so no clicks
+	public:
+		void run(std::vector<float> &audio, double power, int db, double rate) {		// power: this block's channel power, as the signal meter adds it up
+			if (audio.empty()) return;
+			double n = static_cast<double>(audio.size());
+			level += (1.0 - std::exp(-n / (rate * 0.02))) * (power - level);
+			double now = 10.0 * std::log10(std::max(1e-15, level));
+			if (!db || now >= db) open = true, hang = rate * 0.3;
+			else if ((hang -= n) <= 0 && now < db - 2) open = false;
+			float want = open ? 1.0f : 0.0f, step = static_cast<float>(1.0 / (rate * 0.005));
+			for (float &v : audio) {
+				gain += std::clamp(want - gain, -step, step);
+				v *= gain;
+			}
+		}
+
+	private:
+		bool open = true;
+		double level = 0, hang = 0;
+		float gain = 1;
+};		// class Squelch
+
 // ---------------------------------------------------------
 //
 // ---------------------------------------------------------
@@ -95,14 +117,14 @@ class DigiOut {		// decoder feed: 48 kHz s16le mono over UDP to 127.0.0.1:7355, 
 const char *const AGC_NAMES[] = {"off", "slow", "mid", "fast"};		// agc_speed 0-3, as the state line says it
 const uint64_t IQ_MAX = 1ull << 30;		// bytes: an I/Q recording stops itself here (about 4 minutes at 500 kS/s)
 
-std::string state_json(const Control::State &s) {		// rspdx -n stdout line; same fields as the waterfall page gets, plus ovln, nb, nr, digi, bw and wf
+std::string state_json(const Control::State &s) {		// rspdx -n stdout line; same fields as the waterfall page gets, plus ovln, nb, nr, digi, bw, wf, agc and sq
 	std::string mode = s.mode;
 	for (auto &ch : mode) ch = toupper(ch);
-	char b[400];
+	char b[512];
 	snprintf(b, sizeof b, "{\"type\":\"state\",\"state\":{\"mhz\":%.6f,\"mode\":\"%s\",\"v\":%.2f,\"if\":%d,\"lna\":%d,\"ant\":\"%c\","
-		"\"notch\":%d,\"dab\":%d,\"hdr\":%d,\"ovl\":%d,\"ovln\":%llu,\"ref\":%.1f,\"zoom\":%d,\"nb\":%d,\"nr\":%d,\"digi\":%d,\"bw\":%d,\"wf\":%d,\"agc\":\"%s\"}}", s.mhz, mode.c_str(),
+		"\"notch\":%d,\"dab\":%d,\"hdr\":%d,\"ovl\":%d,\"ovln\":%llu,\"ref\":%.1f,\"zoom\":%d,\"nb\":%d,\"nr\":%d,\"digi\":%d,\"bw\":%d,\"wf\":%d,\"agc\":\"%s\",\"sq\":%d}}", s.mhz, mode.c_str(),
 		s.volume, s.if_reduction, s.lna, s.antenna, s.rf_notch, s.dab_notch, s.hdr, s.overload, static_cast<unsigned long long>(s.overload_count),
-		s.ref, s.zoom, nb_on ? nb_db : 0, int(nr_on), int(digi_on), ssb_bw_index, int(wf_on), AGC_NAMES[agc_speed & 3]);		// ovln: overloads since start, so short ones aren't missed
+		s.ref, s.zoom, nb_on ? nb_db : 0, int(nr_on), int(digi_on), ssb_bw_index, int(wf_on), AGC_NAMES[agc_speed & 3], sq_db);		// ovln: overloads since start, so short ones aren't missed
 	return b;
 }
 
@@ -226,6 +248,7 @@ int main(int argc, char** argv) {
 	double signal_seconds = 0, dsp_seconds = 0, meter_power = 0;
 	uint64_t meter_count = 0;
 
+	Squelch sq;
 	std::unique_ptr<DigiOut> digi;		// follows digi_on (d key, :digi); not saved
 	FILE *iqf = nullptr;		// I/Q recording: follows iq_path (iq command); the blocks as they come from the API, 16-bit I, Q pairs
 	std::string iq_open;
@@ -245,7 +268,10 @@ int main(int argc, char** argv) {
 		double t0 = thread_cpu_seconds();
 		for (const auto &sample : block) meter_power += 0.5 * std::norm(sample);
 		meter_count += block.size();
+		double p0 = demod->channel_power;
+		uint64_t n0 = demod->channel_count;
 		demod->process(block, audio);
+		if (demod->channel_count > n0) sq.run(audio, (demod->channel_power - p0) / (demod->channel_count - n0), sq_db, demod->audio_rate);		// after the decoder tap: Digital out stays open
 		dsp_seconds += thread_cpu_seconds() - t0;
 		if (digi) digi->write(demod->clean);
 		consumed += block.size();

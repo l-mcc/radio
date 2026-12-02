@@ -92,6 +92,7 @@ extern int agc_speed;		// SSB AGC: 0 off (gain held), 1 slow, 2 mid, 3 fast (agc
 extern bool nb_on;		// noise blanker wanted (SSB, AM)
 extern int nb_db;		// its trigger, dB over the running power
 extern bool nr_on;		// noise reduction (RNNoise) wanted
+extern int sq_db;		// speaker squelch, dBFS on the signal meter; 0 = off (sq command)
 
 const char* band_mode(double mhz);		// band-plan default mode, nullptr outside the table
 const char* band_name(double mhz);		// "40m", "31m SW", ...; "" outside the table

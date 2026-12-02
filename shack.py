@@ -37,6 +37,7 @@ HELP = '''
 <table cellspacing="4">
 <tr><td><b>Mode</b></td><td>LSB, USB, AM, NBFM (voice FM: NOAA weather, repeaters, 2 m packet), WBFM (broadcast FM)</td></tr>
 <tr><td><b>Volume</b></td><td>0 to 1</td></tr>
+<tr><td><b>Squelch</b></td><td>-120 to -20 dBFS, any mode: the speaker stays quiet while Signal reads below it (opens at the setting, closes 2 dB under it 0.3 s later). Set it a few dB over what Signal reads on an empty channel. Off at the bottom. Digital out (the decoders) is never squelched. Kept in bookmarks</td></tr>
 <tr><td><b>AGC</b></td><td>SSB only (AM levels itself on the carrier). Fast: back up in 100 ms; Mid: holds 0.5 s, back up in 0.5 s; Slow: holds 1 s, back up in 2 s (steadier for FT8, JS8, WSPR); Off: the gain stays where it was when you switched it off, so set the level with IF reduction. Kept in bookmarks</td></tr>
 <tr><td><b>IF reduction</b></td><td>20-59 dB; more = less gain</td></tr>
 <tr><td><b>LNA reduction</b></td><td>0 = most gain; the top end depends on the band</td></tr>
@@ -614,6 +615,7 @@ class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON
 	MODES = ['LSB', 'USB', 'AM', 'NBFM', 'WBFM']
 	AGCS = {'Fast': 'fast', 'Mid': 'mid', 'Slow': 'slow', 'Off': 'off'}		# AGC box: rspdx's agc command
 	BANDWIDTHS = ['Narrow voice  1.8 kHz', 'Normal voice  2.8 kHz', 'Wide voice  3.1 kHz', 'Digital  2.8 kHz']		# bw 0-3, SSB only
+	SQ = (-121, -20)		# Squelch box, dBFS; the bottom is Off (sq 0)
 	SWITCHES = {'notch': 'RF notch', 'dab': 'DAB notch', 'hdr': 'HDR', 'digi': 'Digital out', 'wf': 'Waterfall', 'nb': 'Noise blanker', 'nr': 'Noise reduction'}		# rspdx command: button
 
 	'''-------------------------------------------------------------------
@@ -679,6 +681,8 @@ class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON
 			self.emit(k, st[k])
 		if 'agc' in st:		# an rspdx from before 2026-11-15 has none
 			self.emit('agc', st['agc'])
+		if 'sq' in st:		# nor one from before 2026-12-02
+			self.emit('sq', st['sq'])
 		self.emit('ovl', (st['ovl'], st['ovln']))
 	# show
 
@@ -686,7 +690,7 @@ class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON
 		what a bookmark keeps for the RSPdx, and putting it back
 	-------------------------------------------------------------------'''
 
-	KEEP = ('v', 'if', 'lna', 'ant', 'notch', 'dab', 'hdr', 'bw', 'nb', 'nr', 'ref', 'agc')		# ref: the waterfall's reference level, dB
+	KEEP = ('v', 'if', 'lna', 'ant', 'notch', 'dab', 'hdr', 'bw', 'nb', 'nr', 'ref', 'agc', 'sq')		# ref: the waterfall's reference level, dB
 
 	def settings(self):
 		return {k: self.state[k] for k in self.KEEP if k in self.state}
@@ -742,6 +746,8 @@ class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON
 			self.send(f'bw {v}')
 		elif k == 'agc':
 			self.send(f'agc {v}')
+		elif k == 'sq':
+			self.send(f'sq {v if v > self.SQ[0] else 0}')
 		elif k == 'ref':
 			self.send(f'ref {v:g}')
 		elif k in self.SWITCHES:		# on/off
@@ -4015,6 +4021,7 @@ class Shack(QMainWindow):
 		except serial.SerialException as e:
 			return self.oops(f"Found the {name} but couldn't open it.\n\n{e}\n\nIs another program using it?")
 		self.smeter.setRange(0, 5)
+		self.sq_range(0, 5, '', 'The radio\'s squelch for this VFO: 0 = always open, 5 = strong signals only')
 		self.show_radio(name, self.rig.modes, d75.TOP, (self.freq, self.vforow, self.mode, self.vol, self.sq, self.lamp, self.smeter, self.save, self.tabs))
 		self.show_bms()
 		return
@@ -4072,15 +4079,28 @@ class Shack(QMainWindow):
 			return self.oops(f"Can't find rspdx at {self.a.rspdx}.\n\nIs it built? (./build.sh)")
 		self.rig = Rspdx(self.a.rspdx, self.got.emit, self.bm.last('RSPdx'))
 		self.smeter.setRange(-100, -40)		# the TUI's signal scale, dBFS in the passband
+		self.sq_range(*Rspdx.SQ, 'Off', 'Speaker squelch, dBFS: quiet while Signal reads below this. Set it a few dB over an empty channel. Bottom = Off. Digital out is never squelched')
 		self.agcs = Rspdx.AGCS
 		quiet(self.agc, self.agc.clear)
 		quiet(self.agc, self.agc.addItems, list(self.agcs))
 		quiet(self.agc, self.agc.setCurrentText, 'Mid')		# rspdx's own start; its first state line says what it really is
-		self.show_radio('RSPdx', Rspdx.MODES, 2000, (self.freq, self.mode, self.vol, self.agc, self.smeter, *self.rsp))		# no PTT on a receiver
+		self.show_radio('RSPdx', Rspdx.MODES, 2000, (self.freq, self.mode, self.vol, self.sq, self.agc, self.smeter, *self.rsp))		# no PTT on a receiver
 		self.dec.opened(None)		# decoders read Digital out
 		self.show_bms()
 		return
 	# open_rx
+
+	'''-------------------------------------------------------------------
+		the Squelch box is the TH-D75's 0-5 or the RSPdx's dBFS
+	-------------------------------------------------------------------'''
+
+	def sq_range(self, lo, hi, off, tip):
+		quiet(self.sq, self.sq.setRange, lo, hi)
+		quiet(self.sq, self.sq.setValue, lo)		# until the radio says
+		self.sq.setSpecialValueText(off)		# shown at the bottom
+		self.sq.setToolTip(tip)
+		return
+	# sq_range
 
 	'''-------------------------------------------------------------------
 	-------------------------------------------------------------------'''
@@ -4874,8 +4894,8 @@ class Shack(QMainWindow):
 				quiet(self.nbdb, self.nbdb.setValue, v)
 		elif k == 'v':
 			quiet(self.vol, self.vol.setValue, v)
-		elif k == 'sq':		# TH-D75 squelch 0-5
-			quiet(self.sq, self.sq.setValue, v)
+		elif k == 'sq':		# TH-D75 0-5; RSPdx dBFS, 0 = off (the box's bottom)
+			quiet(self.sq, self.sq.setValue, v or self.sq.minimum())
 		elif k == 'lamp' and 0 <= v < self.lamp.count():
 			quiet(self.lamp, self.lamp.setCurrentIndex, v)
 		elif k == 'vol':		# CI-V AF level 0-255

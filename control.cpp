@@ -29,6 +29,7 @@ int agc_speed = 2;
 bool nb_on = false;
 int nb_db = 12;
 bool nr_on = false;
+int sq_db = 0;
 
 void set_ssb_bw(int index) {
 	ssb_bw_index = (index % bandwidth_count + bandwidth_count) % bandwidth_count;
@@ -396,8 +397,8 @@ bool Control::command(const std::string& line) {
 	if (op == "q" || op == "quit") return false;
 	if (op == "status") { status(); notice_ = "Settings refreshed"; return true; }
 	if (op == "help" || op == "h" || op == "?") {
-		notice_ = "f MHz | m lsb/usb/am/nbfm/wbfm | v volume | if dB | lna state | ant a/b/c | hdr 0/1 | notch 0/1 | dab 0/1 | ref dB | zoom 0-2 | bw 0-3 | wf 0/1 | digi 0/1 | iq file/0 | agc off/slow/mid/fast | nb 0/1/dB | nr 0/1 | s [name] | q";
-		if (!ui_active_) fprintf(stderr, "Commands: f <MHz>, m <lsb|usb|am|nbfm|wbfm>, v <volume>, g <IF-reduction> <LNA>, if <dB>, lna <state>, ant <a|b|c>, hdr <0|1>, notch <0|1>, dab <0|1>, ref <dB>, zoom <0-2>, bw <0-3>, wf <0|1>, digi <0|1>, iq <file|0>, agc <off|slow|mid|fast>, nb <0|1|8-20>, nr <0|1>, s/save [name], status, q\n");
+		notice_ = "f MHz | m lsb/usb/am/nbfm/wbfm | v volume | if dB | lna state | ant a/b/c | hdr 0/1 | notch 0/1 | dab 0/1 | ref dB | zoom 0-2 | bw 0-3 | wf 0/1 | digi 0/1 | iq file/0 | agc off/slow/mid/fast | nb 0/1/dB | nr 0/1 | sq off/dBFS | s [name] | q";
+		if (!ui_active_) fprintf(stderr, "Commands: f <MHz>, m <lsb|usb|am|nbfm|wbfm>, v <volume>, g <IF-reduction> <LNA>, if <dB>, lna <state>, ant <a|b|c>, hdr <0|1>, notch <0|1>, dab <0|1>, ref <dB>, zoom <0-2>, bw <0-3>, wf <0|1>, digi <0|1>, iq <file|0>, agc <off|slow|mid|fast>, nb <0|1|8-20>, nr <0|1>, sq <off|-130..-20>, s/save [name], status, q\n");
 		return true;
 	}
 
@@ -491,6 +492,17 @@ bool Control::command(const std::string& line) {
 			if (db >= 8) nb_db = db;
 			notice_ = nb_on ? "Noise blanker on, " + std::to_string(nb_db) + " dB" : "Noise blanker off";
 		} else notice_ = "Usage: nb 0/1, or nb 8-20 (dB)";
+		return true;
+	}
+
+	if (op == "sq") {		// sq 0|off, or sq -130..-20: the speaker stays quiet while the signal meter is under that many dBFS (Digital out isn't squelched)
+		std::string value;
+		int db = 0;
+		if ((in >> value) && !(in >> extra) && (value == "0" || value == "off" ||
+				(std::sscanf(value.c_str(), "%d", &db) == 1 && db >= -130 && db <= -20))) {
+			sq_db = db;
+			notice_ = sq_db ? "Squelch " + std::to_string(sq_db) + " dBFS" : "Squelch off";
+		} else notice_ = "Usage: sq off, or sq -130 to -20 (dBFS)";
 		return true;
 	}
 
