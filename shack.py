@@ -2016,7 +2016,7 @@ class Decoders:		# decode.py's RTTY and CW, VARA (xara-monitor), ARDOP (ardopcf)
 		self.win = {}		# decoder: [Hz, Hz] auto tune looks in (right-click the strip > Ignore above / below)
 		self.lookup = Qrz()		# double-click a callsign: its QRZ page, in one window
 		self.api, self.js8 = None, None		# JS8: socket JS8Call's API sends to; (when it last pinged, its version)
-		self.js8own = False		# shack started JS8Call: closed when JS8 stops (one started by hand is left running)
+		self.js8pid = None		# JS8Call when shack started it: closed when JS8 stops (one started by hand is left running)
 		self.scope, self.ready = False, False		# Spectrum button: strip on with no decoder; a radio is open (shack sets it)
 		self.wav, self.wavn = None, 0		# Record button: the open /tmp/x.wav, samples written to it
 		self.oniq, self.iq = None, False		# oniq(file or None): the RSPdx starts / stops recording I/Q (shack sets it); iq: it is, alongside the audio
@@ -2761,7 +2761,7 @@ class Decoders:		# decode.py's RTTY and CW, VARA (xara-monitor), ARDOP (ardopcf)
 			log.info(f'started js8call, pid {pid}' if ok else "couldn't start js8call")
 			if not ok:
 				return "couldn't start js8call (see shack.log)"
-			self.js8own = True		# not the pid: the AppImage's runtime starts JS8Call under another one and goes
+			self.js8pid = pid		# the AppImage: this pid becomes JS8Call (comm AppRun); a second one named js8call serves its files and goes with it
 		self.api = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 		try:
 			self.api.bind(('127.0.0.1', self.JS8PORT))
@@ -2799,17 +2799,16 @@ class Decoders:		# decode.py's RTTY and CW, VARA (xara-monitor), ARDOP (ardopcf)
 	-------------------------------------------------------------------'''
 
 	def js8quit(self):
-		if not self.js8own:
+		pid, self.js8pid = self.js8pid, None
+		if not pid:
 			return
-		self.js8own = False
-		r = subprocess.run(['pgrep', '-x', 'js8call'], capture_output=True, text=True)
-		pids = r.stdout.split()		# empty: already gone
-		for pid in pids:
-			try:
-				os.kill(int(pid), signal.SIGTERM)
+		try:
+			cmd = Path(f'/proc/{pid}/cmdline').read_bytes()		# still JS8Call, not a pid since reused
+			if b'js8call' in cmd.lower():
+				os.kill(pid, signal.SIGTERM)
 				log.info(f'closed js8call, pid {pid}')
-			except OSError:
-				pass
+		except OSError:		# already gone
+			pass
 		return
 	# js8quit
 
