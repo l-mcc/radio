@@ -253,13 +253,13 @@ class Rig:
 		seq, smax = bcd(d[2:3]), bcd(d[3:4])
 		if seq == 1 and len(d) >= 15:
 			mode, f1, f2 = d[4], bcd(d[5:10]), bcd(d[10:15])
-			s.hdr = (f1 - f2, f1 + f2, f2) if mode == 0 else (f1, f2, None)		# center ± span, or fixed edges
+			s.hdr = (f1 - f2, f1 + f2, f2) if mode in (0, 2) else (f1, f2, None)		# center ± span (center, scroll-C), or fixed edges (fixed, scroll-F); lo < 0 near 0 Hz
 			s.sweep = []
 		elif s.hdr and seq == len(s.sweep) + 2:
 			s.sweep.append(d[4:])
 			if seq == smax:
 				lo, hi, span = s.hdr
-				s.emit('scope', struct.pack('<II', lo, hi) + b''.join(s.sweep))
+				s.emit('scope', struct.pack('<iI', lo, hi) + b''.join(s.sweep))
 				if span:
 					s.emit('span', span)
 				s.hdr = None

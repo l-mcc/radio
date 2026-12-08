@@ -166,10 +166,10 @@ function render(s) {
 
 //=====================================================================
 
-function sweep(buf) {		// [lo u32][hi u32][points u8 ...]
+function sweep(buf) {		// [lo i32][hi u32][points u8 ...]
 	const v = new DataView(buf), pts = new Uint8Array(buf, 8);
 	const c = $('wfc'), g = c.getContext('2d');
-	setView(v.getUint32(0, true), v.getUint32(4, true));
+	setView(v.getInt32(0, true), v.getUint32(4, true));
 	if (!pts.length) return;
 	if (c.width !== pts.length) c.width = pts.length;
 	g.drawImage(c, 0, 0, c.width, c.height - 1, 0, 1, c.width, c.height - 1);		// scroll down one row

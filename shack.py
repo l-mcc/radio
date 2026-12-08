@@ -928,11 +928,11 @@ class Waterfall(QWidget):		# a CI-V radio's own band scope (27 00 data): spectru
 	# table
 
 	'''-------------------------------------------------------------------
-		one sweep from civ.Rig: <II lo hi Hz, then a level byte per point; a new width (span, points) starts the waterfall over
+		one sweep from civ.Rig: <iI lo hi Hz (lo < 0 when a center span reaches past 0 Hz), then a level byte per point; a new width (span, points) starts the waterfall over
 	-------------------------------------------------------------------'''
 
 	def add(self, v):
-		lo, hi = struct.unpack('<II', v[:8])
+		lo, hi = struct.unpack('<iI', v[:8])
 		d = v[8:]
 		if len(d) < 2 or self.paused:
 			return
@@ -975,7 +975,7 @@ class Waterfall(QWidget):		# a CI-V radio's own band scope (27 00 data): spectru
 		span = self.hi - self.lo
 		step = next((x for x in (500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000) if span / x <= 10), 500000)
 		p.setFont(QFont('DejaVu Sans', 7))
-		for f in range((self.lo // step + 1) * step, self.hi, step):
+		for f in range((max(self.lo, 0) // step + 1) * step, self.hi, step):		# no grid below 0 Hz
 			x = self.px(f)
 			p.setPen(QColor(styles.decoder['grid']))
 			p.drawLine(x, 0, x, s)
