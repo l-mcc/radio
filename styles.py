@@ -58,6 +58,16 @@ style = '''
 	QLabel:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled {
 		color: #c8c8c8;
 	}
+
+	QScrollBar:vertical { background: #e4e4e4; width: 14px; margin: 0; }		/* styling the thumb means styling the whole bar: no arrow buttons */
+	QScrollBar:horizontal { background: #e4e4e4; height: 14px; margin: 0; }
+	QScrollBar::handle { background: #6a7a8a; border: 1px solid #3a4a5a; border-radius: 4px; }
+	QScrollBar::handle:vertical { min-height: 30px; }
+	QScrollBar::handle:horizontal { min-width: 30px; }
+	QScrollBar::handle:hover { background: #4a5a6a; }
+	QScrollBar::handle:pressed { background: #2a3a4a; }
+	QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: none; background: none; }
+	QScrollBar::add-page, QScrollBar::sub-page { background: none; }
 '''
 
 # shack.py's decoder area: the control row, the spectrum strip under it, the decoded text
