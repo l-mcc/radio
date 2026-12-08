@@ -63,7 +63,7 @@ HELP = '''
 <p>Pick RTTY, CW, PSK31, Olivia, VARA, ARDOP, PACTOR, Packet, JS8, FT4, FT8 or WSPR. With the RSPdx it turns Digital out on and decodes that; with the IC-705 or Xiegu it decodes the radio's USB sound card (the radio's receive audio, read with arecord; use a -D mode or USB with a filter wide enough for the signal). It decodes it (decode.py's decoders; VARA by xara-monitor, ARDOP by ardopcf, packet by direwolf, JS8 by JS8Call), text scrolling below. Use SSB with the Digital bandwidth. It tunes itself to the strongest signal in the passband and follows it; a new station starts a new line. The strip under the row is the audio spectrum the decoder sees (300-2900 Hz): click a signal to lock onto it (RTTY: either tone), the wheel nudges 10 Hz, right-click for Auto tune (back to following the strongest). To keep auto tune off a loud neighbor, right-click the strip beside it: Ignore above (or below) that frequency; the ignored part is dimmed, auto tune stays out of it (a click still tunes there), Search the whole strip undoes it. Remembered for each of RTTY, CW, PSK31 and Olivia. The dashed line is the squelch; the marker on the signal (two for RTTY) is green while decoding. The status line says auto or locked. The dBFS figure before the status is the loudest the radio's audio got in the last second (0 = full scale): orange within 3 dB of the top, red when it clips; with AGC off, keep it out of the red with RF gain. The dB box is the squelch: decoding starts when the signal is that far above the noise and stops 3 dB lower. The line next to it shows the tone frequency, signal to noise, open/closed, and for RTTY the alternation (near -1 = real RTTY), for CW the speed, for PSK31 the quality (how clean the phase is: near 1 = a good signal, about 0.64 = noise; it decodes above 0.8). PSK31: live keyboard chat around 14.070, 7.070, 3.580 (USB); the strip shows each signal as a narrow hump about 60 Hz wide: click one to read it (it fine-tunes itself), or leave Auto tune on for the strongest. Olivia: the broad, steady, warbling signals (often 250 to 1000 Hz wide, around 14.072-14.076 and 7.070-7.075 USB) that sound like a choir of beeps; slow (1.5 to 2.5 characters a second) but it reads through noise and fading far below where PSK31 gives up. Pick the mode that matches the signal's width on the strip, right-click > Olivia: 8/250 and 16/500 are the common ones, 32/1000 the widest (the first number is tones, the second the width in Hz); the shaded part of the strip is the width it decodes and should sit over the signal. A wrong mode decodes nothing. It finds the signal (auto: the strongest stretch that wide, not a narrow carrier) and the timing itself, and searches about 125 Hz either side of the shading for the exact frequency, so a click near the middle of the signal is enough. It takes a few blocks to lock (8/250: about 8 s) and then prints those too; text comes a block at a time. The status line says the mode, the frequency, S/N (the code's own measure: above 4 it decodes, noise reads about 3) and searching or decoding. Contestia (same menu) is the faster sibling, upper case only. Right-click the row, the strip or the text for Auto tune, RTTY settings (presets, baud, shift, mark low) and Clear. Scroll up to read back; it stops following until you scroll to the bottom again. Double-click a callsign (or right-click it > Look up) to see its QRZ page. Lookups go to one ungoogled Chromium window of shack's own (its own profile, shack-qrz under ~/.var/app/io.github.ungoogled_software.ungoogled_chromium/config: log in to QRZ there once), reused for every lookup and opened again if you close it (at 1000 x 850: Qrz.SIZE in shack.py). VARA: USB, Digital bandwidth, signal centered (VARA sits at 1500 Hz audio; the shaded part of the strip is its bandwidth, right-click > VARA to change it: 500, 2300 or 2750 Hz). Every packet xara-monitor hears is a line: calls, frame types, SN, KISS text. Log (on the Decoder line, remembered) appends everything the text box shows to a file next to shack.py named for the decoder: vara.log, ardop.log, rtty.log, cw.log, packet.log, js8.log, with a dated header each time logging starts or the decoder changes. A station it can't name shows as #hash (a code made from the callsign); calls.txt next to shack.py lists the callsigns it should name, read each time VARA starts. shack adds every callsign xara-monitor decodes (CQ, header and link lines, and 'de CALL' in VarAC text); add your own and your regulars by hand, one per line. It needs xara-monitor on the PATH or in ~/installed/builds/xara/target/release. Right-click > VARA for more: Full payloads shows each frame's whole data instead of its first 100 characters; Unconfirmed frames too adds frames whose calls it detected but couldn't confirm (more lines, some of them wrong). ARDOP (Winlink's other HF mode, often heard near the VARA frequencies; tune it to 1500 Hz audio like VARA): by ardopcf in its receive-only mode, which decodes every frame it hears, whoever's session it is. Like JS8, shack plays the audio into a sound device of its own (shack-ARDOP) and ardopcf listens to it (through ALSA's pulse device: if ardopcf stops at once, apt install libasound2-plugins). Each frame is a line: UTC, [session ID] (FF = not in a session: calls, pings, ID frames), frame type (its name says the modulation and bandwidth: 4PSK.500.100.E), Q (decode quality, out of 100; on DataACK / DataNAK the other side's), then the callers (ConReq: who > whom, Ping), the station's call and grid on ID frames (with distance and bearing from your grid), or the data as text under it (Winlink mail itself is compressed: shown as binary). The shaded part of the strip follows the bandwidth of the last frame. An idle link trades DataACK and IDLE frames every few seconds: hidden unless you untick right-click > ARDOP > Hide. It needs ardopcf (github.com/pflarue/ardop: make) on the PATH or in ~/installed/builds/ardop. PACTOR (Winlink's and SailMail's older mode: chirping bursts back and forth, 7.10x and up): by SCS's pmon, which only runs on a Raspberry Pi (spi, Decoders.PMON): shack sends the audio there over ssh (a key, no password) into its ALSA loopback (snd-aloop) and shows what pmon prints. PACTOR-1, 2 and 3, Winlink mail unpacked; tune the signal to 1500 Hz audio (the shaded part: PACTOR-1's two tones sit inside it), pmon works out the sideband. Packet: AX.25, FX.25 and IL2P, by direwolf (on the PATH or in ~/installed/builds/direwolf/build/src); right-click > Packet: 300 baud (HF: tones 1600/1800 Hz, either sideband, tune so they sit in the shaded part) or 1200 baud (VHF FM, needs an FM radio). Each packet is a line: who to whom, via, text; APRS ones get a second line decoding it. direwolf complains about packets that aren't APRS (BBS and node IDs: 'Unknown APRS Data Type', 'Use of ID is obsolete'); those lines are hidden unless you untick right-click > Packet > Hide complaints. Right-click > Packet > One line per packet (remembered) shows them the old way instead, Larry's own Direwolf parser: each packet one numbered line, from -> to (and via), text, a text's lines under each other; direwolf's audio level lines go (the Packet tab still gets them), everything else shows as it comes. Right-click > Packet > Transmit (a transceiver, with the PTT port on) lets direwolf transmit too, as N7RTS (Modem.CALL): shack puts the radio in the data version of its sideband (LSB-D or USB-D: only there does the radio send the USB audio), split off, and starts direwolf again with an output to the radio's sound card, PTT through the PTT port and its AGW port 8000 open for connected mode. The TX level line appears: Audio level is the card's PCM level for packet, separate from VARA's (direwolf plays much louder), remembered per radio. Send a test packet (same menu) sends one frame to BEACON, about 3 s at 300 baud: the PTT line's meters show its peaks afterwards; set Audio level so the watts reach what the radio is set to while ALC barely moves. Its own frames show in the text but not in Heard. With Transmit on, a Connect line appears under the text: type a call (with its -SSID: K5DDT-1) and Connect, or right-click a station in the Packet tab > Connect to (it tunes there first). direwolf does the AX.25 part (it tries 10 times, 10 s apart, then gives up: DISCONNECTED RETRYOUT); while it tries, the frames it sends and hears show as usual. Once connected, the text box shows only the session: what the station sends, and the lines you type in the box beside Disconnect (Enter sends; the BBS's prompt, then your line, like a terminal); direwolf's frame lines still go to Heard and packet.log, and right-click > Packet > Monitor while connected shows them too. Disconnect ends the session (or gives up while still trying). A station that connects to N7RTS shows up the same way. Settings for slow HF: frames of up to 64 characters, one at a time, 400 ms of lead-in for the radio to key, sent as FX.25 (forward error correction: the other end can repair a frame with a few bad bytes; plain AX.25 stations read it as usual). Transmit ends when the decoder stops (another decoder, Off, Modem, the radio closed) and starts off again every time. JS8: through JS8Call (started if it isn't running; if shack started it, Off, another decoder, closing the radio or shack close it again; one you started yourself is left running): shack plays Digital out into a sound device of its own, shack-JS8, and shows what JS8Call decodes (UTC, SNR, offset, text), a message's frames joined on one line as in JS8Call's Band Activity. Once, in JS8Call: Settings > Audio, Input = shack-JS8-in (JS8Call 2.2: Monitor of shack-JS8); Settings > Reporting, Enable UDP Server API, 127.0.0.1 port 2242. The status line says when JS8Call is connected (it pings every 15 s). JS8 needs the clock right to a second or so. FT4 and FT8: by jt9, WSJT-X's decoder (apt install wsjtx; WSJT-X itself isn't run): at the end of each period on the UTC clock (FT4 7.5 s, FT8 15 s) shack gives it that period's audio and shows what it decodes, the period's time, SNR, DT (how far the signal is off the clock: a few tenths is normal, all of them off by the same amount = your clock), offset and message, like WSJT-X's Band Activity. The whole passband is decoded; use USB or USB-D with a wide filter (Digital bandwidth on the RSPdx). FT8 at 14.074, 7.074...; FT4 at 14.080, 7.0475... WSPR (by wsprd, also WSJT-X's): beacons, every even minute, 2-minute transmissions within 200 Hz of 1500 Hz audio; each line is a station heard: time, SNR, DT, offset, drift (Hz/min), callsign, grid and the power it says it sends (dBm and watts). FT4, FT8 and WSPR lines with a grid end with its distance (miles) and bearing from your grid: right-click > My grid (EM85RP to start). A good way to see where a band is open. Dials (USB): 3.5686, 7.0386, 10.1387, 14.0956, 18.1046, 21.0946, 28.1246 MHz. Needs the clock right. Settings are shared with decode.py (decode.json). Only one program can listen on UDP 7355: close decode.py, or an xara-monitor fed by nc, first.</p>
 
 <h3>Bookmarks (right)</h3>
-<p>One list for all radios, kept in bookmarks.db next to shack.py. Double-click: tune there, with the settings this radio had when it was saved. Grey ones are out of this radio's range or modes. Yellow ones are at the current frequency (any mode). Click a column heading to sort by it, again for the other way (Name: A-Z, unnamed ones last; Hits: most picked first); remembered. Save asks for a name for a new bookmark (blank is fine; Cancel doesn't save); saving one that's already there just updates its settings. Right-click: rename or delete. Most used are at the top. Each radio starts where it was when you last closed it.</p>
+<p>One list for all radios, kept in bookmarks.db next to shack.py. Double-click: tune there, with the settings this radio had when it was saved. Grey ones are out of this radio's range or modes. Yellow ones are at the current frequency (any mode). Click a column heading to sort by it, again for the other way (Name: A-Z, unnamed ones last; Hits: most picked first; Used: last double-clicked or saved, newest first, as unix time); remembered. Save asks for a name for a new bookmark (blank is fine; Cancel doesn't save); saving one that's already there just updates its settings. Right-click: rename or delete. Most used are at the top. Each radio starts where it was when you last closed it.</p>
 
 <h3>Packet (right)</h3>
 <p>Stations the Packet decoder has heard, kept in bookmarks.db: one row for each callsign at each dial frequency. The tab shows every frequency on every band and fills in as packets arrive (click MHz to group them by frequency). Hits counts its packets; Last is when the latest came (today: the time, otherwise the date too); FEC says FX.25 or IL2P (blank: plain AX.25); Svc is what the station has said it offers, gathered from its packets: bbs (a mailbox: 'Mail for' beacons, a BBS greeting), node, em (Winlink / email), chat, aprs, digi (it relayed someone else's packet); blank = nothing seen yet; Miles is how far it is from your grid (decoder right-click > My grid): from the grid in its beacon if it sends one, otherwise US callsigns are looked up once at callook.info (the FCC's address for the licence; other countries stay blank); Clicked counts your double-clicks on it; Via is the digipeater when you didn't hear the station itself (the digipeater gets its own row: it's the one you heard); Text is its last beacon. The station the latest packet came from is green (with its digipeater, if it came through one), until the next packet. Rest the mouse on a row for when it was first heard, direwolf's audio level, the signal (the transceiver's S-meter at its highest during the station's latest packet; heard direct only, not through a digipeater; none on the RSPdx) and the whole text. Click a column heading to sort by it, again for the other way; remembered. Double-click the callsign: its QRZ page (the same window the decoders use). Double-click anywhere else on the row: go to that frequency and mode with the decoder that heard it. Right-click: Connect to it (packet Transmit on), look up on QRZ, Highlight it (light gold, every row with that callsign and SSID on every band, remembered: say for the stations you've connected to; the same item takes it off), forget one station, or clear the whole list.</p>
@@ -388,7 +388,7 @@ class Bookmarks:		# bookmarks.db next to shack.py: one list for every radio; a r
 	-------------------------------------------------------------------'''
 
 	BMCOLS = ("(hz INTEGER NOT NULL, mode TEXT NOT NULL, vfo TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', hits INTEGER NOT NULL DEFAULT 1,"		# vfo: 'A', 'B' or '' (never saved on a radio with VFOs)
-		" settings TEXT NOT NULL DEFAULT '{}', updated TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (hz, mode))")
+		" settings TEXT NOT NULL DEFAULT '{}', updated TEXT DEFAULT CURRENT_TIMESTAMP, used INTEGER, PRIMARY KEY (hz, mode))")		# used: unix time of the last double-click or Save, NULL = never
 
 	def __init__(self, path, old):
 		new = not Path(path).exists()
@@ -397,6 +397,8 @@ class Bookmarks:		# bookmarks.db next to shack.py: one list for every radio; a r
 		have = {r[1] for r in self.db.execute('PRAGMA table_info(bookmarks)')}
 		if 'vfo' not in have:		# added 2026-11-26
 			self.vfo_column()
+		if 'used' not in {r[1] for r in self.db.execute('PRAGMA table_info(bookmarks)')}:		# added 2026-12-08
+			self.db.execute('ALTER TABLE bookmarks ADD COLUMN used INTEGER')
 		self.db.execute("CREATE TABLE IF NOT EXISTS last (radio TEXT PRIMARY KEY, hz INTEGER NOT NULL, mode TEXT NOT NULL, settings TEXT NOT NULL DEFAULT '{}')")		# where each radio was left
 		self.db.execute("CREATE TABLE IF NOT EXISTS prefs (k TEXT PRIMARY KEY, v TEXT NOT NULL)")		# the table's sort
 		self.db.execute("CREATE TABLE IF NOT EXISTS heard (call TEXT NOT NULL, hz INTEGER NOT NULL, mode TEXT NOT NULL, dec TEXT NOT NULL, hits INTEGER NOT NULL DEFAULT 1, first TEXT NOT NULL, last TEXT NOT NULL,"
@@ -463,17 +465,17 @@ class Bookmarks:		# bookmarks.db next to shack.py: one list for every radio; a r
 		all bookmarks sorted by a column of the table (SORTS), down = Z-A / high to low; ties by frequency; unnamed ones last when sorted by name
 	-------------------------------------------------------------------'''
 
-	SORTS = ('name', 'hz', 'mode', 'hits')
+	SORTS = ('name', 'hz', 'mode', 'hits', 'used')
 
 	def list(self, col=3, down=True):
 		out = []
-		for hz, mode, vfo, name, hits, s in self.db.execute('SELECT hz, mode, vfo, name, hits, settings FROM bookmarks ORDER BY hz'):
-			out.append(dict(hz=hz, mode=mode, vfo=vfo, name=name, hits=hits, settings=json.loads(s)))
+		for hz, mode, vfo, name, hits, s, used in self.db.execute('SELECT hz, mode, vfo, name, hits, settings, used FROM bookmarks ORDER BY hz'):
+			out.append(dict(hz=hz, mode=mode, vfo=vfo, name=name, hits=hits, settings=json.loads(s), used=used))
 		k = self.SORTS[col]
 		if k == 'name':
 			named = sorted((b for b in out if b['name']), key=lambda b: b['name'].casefold(), reverse=down)
 			return named + [b for b in out if not b['name']]
-		return sorted(out, key=lambda b: b[k], reverse=down)		# stable: ties keep frequency order
+		return sorted(out, key=lambda b: b[k] or 0, reverse=down)		# stable: ties keep frequency order; never used = 0
 	# list
 
 	def pref(self, k, default=None):
@@ -500,15 +502,17 @@ class Bookmarks:		# bookmarks.db next to shack.py: one list for every radio; a r
 		s[radio] = settings
 		if dec:
 			s['decoder'] = dec
-		self.db.execute("INSERT INTO bookmarks (hz, mode, vfo, name, settings) VALUES (?, ?, ?, ?, ?) ON CONFLICT (hz, mode) DO UPDATE SET settings = excluded.settings,"
-			" vfo = CASE WHEN excluded.vfo != '' THEN excluded.vfo ELSE vfo END, updated = CURRENT_TIMESTAMP",
-			(hz, mode, vfo, name, json.dumps(s)))
+		now = int(time.time())
+		self.db.execute("INSERT INTO bookmarks (hz, mode, vfo, name, settings, used) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (hz, mode) DO UPDATE SET settings = excluded.settings,"
+			" vfo = CASE WHEN excluded.vfo != '' THEN excluded.vfo ELSE vfo END, updated = CURRENT_TIMESTAMP, used = excluded.used",
+			(hz, mode, vfo, name, json.dumps(s), now))
 		self.db.commit()
 		return
 	# save
 
 	def picked(self, b):
-		self.db.execute('UPDATE bookmarks SET hits = hits + 1 WHERE hz = ? AND mode = ?', (b['hz'], b['mode']))
+		now = int(time.time())
+		self.db.execute('UPDATE bookmarks SET hits = hits + 1, used = ? WHERE hz = ? AND mode = ?', (now, b['hz'], b['mode']))
 		self.db.commit()
 
 	def set_vfo(self, b, vfo):
@@ -3640,19 +3644,19 @@ class Shack(QMainWindow):
 		switches.addWidget(self.save)
 		switches.addStretch()		# buttons keep their size when others are hidden
 		self.adc = QProgressBar(minimum=-60, maximum=0, value=-60, format='', toolTip='Broadband level into the RSPdx ADC; red above -6 dBFS: back off the gain')
-		self.bms = QTableWidget(0, 4, toolTip='Double-click: go there.  Right-click: rename or delete.  Save adds the current station.  Click a column heading to sort by it (again: the other way).')
-		self.bms.setHorizontalHeaderLabels(['Name', 'MHz', 'Mode', 'Hits'])
+		self.bms = QTableWidget(0, 5, toolTip='Double-click: go there.  Right-click: rename or delete.  Save adds the current station.  Click a column heading to sort by it (again: the other way).')
+		self.bms.setHorizontalHeaderLabels(['Name', 'MHz', 'Mode', 'Hits', 'Used'])
 		self.bms.verticalHeader().hide()
 		self.bms.setMinimumWidth(320)		# the button row is wide; don't let it squeeze the table away
 		hh = self.bms.horizontalHeader()
 		hh.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)		# drag a column's edge; remembered
-		hh.setStretchLastSection(True)		# Hits takes what's left over, so the table fills the tab
+		hh.setStretchLastSection(True)		# Used takes what's left over, so the table fills the tab
 		fm = self.bms.fontMetrics()
 		widths = self.bm.pref('bm columns') or [fm.horizontalAdvance(x) + 16 for x in ('M' * 4 + 'x' * 32, '144.950000', 'USB-D', 'Hits ▲')]		# Name about 36 characters to start
-		for c, wd in enumerate(widths[:3]):
+		for c, wd in enumerate(widths[:4]):
 			hh.resizeSection(c, wd)
-		self.bmcols = QTimer(singleShot=True, interval=500, timeout=lambda: self.bm.set_pref('bm columns', [hh.sectionSize(c) for c in range(3)]))		# once the dragging stops
-		hh.sectionResized.connect(lambda c, old, new: c < 3 and self.bmcols.start())
+		self.bmcols = QTimer(singleShot=True, interval=500, timeout=lambda: self.bm.set_pref('bm columns', [hh.sectionSize(c) for c in range(4)]))		# once the dragging stops
+		hh.sectionResized.connect(lambda c, old, new: c < 4 and self.bmcols.start())
 		self.bmsort = self.bm.pref('sort', [3, True])		# column, down (Z-A / high to low): most picked first to start
 		hh.setSortIndicatorShown(True)
 		hh.setSectionsClickable(True)
@@ -5042,7 +5046,8 @@ class Shack(QMainWindow):
 		self.bmlist = self.bm.list(*self.bmsort)
 		self.bms.setRowCount(len(self.bmlist))
 		for r, b in enumerate(self.bmlist):
-			for c, t in enumerate((b['name'], f"{b['hz'] / 1e6:.6f}", b['mode'], str(b['hits']))):
+			used = str(b['used']) if b['used'] else ''		# unix time
+			for c, t in enumerate((b['name'], f"{b['hz'] / 1e6:.6f}", b['mode'], str(b['hits']), used)):
 				it = QTableWidgetItem(t)
 				if not self.can(b):
 					it.setForeground(QColor('#b0b0b0'))
@@ -5052,9 +5057,9 @@ class Shack(QMainWindow):
 		return
 	# show_bms
 
-	def bm_sort(self, col, order):		# a heading clicked: Qt's new arrow. A new column starts A-Z / low to high, Hits most first
+	def bm_sort(self, col, order):		# a heading clicked: Qt's new arrow. A new column starts A-Z / low to high, Hits most first, Used newest first
 		down = order == Qt.SortOrder.DescendingOrder
-		if col != self.bmsort[0] and Bookmarks.SORTS[col] == 'hits':
+		if col != self.bmsort[0] and Bookmarks.SORTS[col] in ('hits', 'used'):
 			down = True
 			quiet(self.bms.horizontalHeader(), self.bms.horizontalHeader().setSortIndicator, col, Qt.SortOrder.DescendingOrder)
 		self.bmsort = [col, down]
