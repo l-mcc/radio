@@ -8,7 +8,7 @@ import serial
 from PyQt6.QtCore import pyqtSignal, QEvent, QPointF, QProcess, QProcessEnvironment, QRect, QSize, Qt, QTimer, QUrl
 from PyQt6.QtNetwork import QAbstractSocket, QNetworkAccessManager, QNetworkReply, QNetworkRequest, QTcpSocket
 from PyQt6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QImage, QKeySequence, QPainter, QPalette, QPen, QPolygonF, QShortcut, QTextCursor
-from PyQt6.QtWidgets import (QApplication, QComboBox, QDialog, QDoubleSpinBox, QGridLayout, QHBoxLayout, QHeaderView, QFileDialog, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
+from PyQt6.QtWidgets import (QApplication, QComboBox, QDialog, QDoubleSpinBox, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QFileDialog, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
 	QPlainTextEdit, QProgressBar, QPushButton, QSizePolicy, QSlider, QSpinBox, QSplitter, QStatusBar, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QVBoxLayout, QWidget)
 from prodict import Prodict
 
@@ -3636,7 +3636,6 @@ class Shack(QMainWindow):
 		h.addWidget(self.bwh)
 		h.addStretch()
 		self.sw = {}		# rspdx command: toggle button
-		switches = QHBoxLayout()
 		self.nbdb = QSpinBox(minimum=8, maximum=20, value=12, suffix=' dB', keyboardTracking=False, toolTip='Blanker trigger level; changing it turns the blanker on')
 		self.nbdb.valueChanged.connect(lambda v: self.rig and self.rig.set('nbdb', v))
 		self.nbr = QLabel(toolTip='Blanker pulses per second')
@@ -3653,25 +3652,13 @@ class Shack(QMainWindow):
 		for k, name in Rspdx.SWITCHES.items():
 			b = self.sw[k] = QPushButton(name, checkable=True)
 			b.clicked.connect(lambda on, k=k: self.rig and self.rig.set(k, on))		# clicked, not toggled: the radio's own updates don't echo back
-			switches.addWidget(b)
-			if k == 'nb':		# its level and rate sit next to it
-				switches.addWidget(self.nbdb)
-				switches.addWidget(self.nbr)
-			if k == 'nr':		# RSPdx: which one, and Specbleach's level
-				switches.addWidget(self.nrk)
-				switches.addWidget(self.nrdb)
-			if k in self.lvl:		# CI-V: the radio's level
-				switches.addWidget(self.lvl[k])
 		self.sw['pre'] = QPushButton('On', checkable=True)		# CI-V radios; has its own row (Preamp) above RF gain
 		self.sw['att'] = QPushButton('ATT', checkable=True)
 		for k in ('pre', 'att'):
 			self.sw[k].clicked.connect(lambda on, k=k: self.rig and self.rig.set(k, on))
-		switches.insertWidget(0, self.sw['att'])
 		self.sw['nr'].setToolTip('Removes the noise floor under voice (SSB, AM); RSPdx: the box next to it picks which. Turn off for very weak signals, music and CW; Digital out is unaffected')
 		self.save = QPushButton('Save', toolTip='Bookmark this frequency and mode with the radio\'s settings (updates it if it\'s already there)')
 		self.save.clicked.connect(self.bm_save)
-		switches.addWidget(self.save)
-		switches.addStretch()		# buttons keep their size when others are hidden
 		self.adc = QProgressBar(minimum=-60, maximum=0, value=-60, format='', toolTip='Broadband level into the RSPdx ADC; red above -6 dBFS: back off the gain')
 		self.bms = QTableWidget(0, 5, toolTip='Double-click: go there.  Right-click: rename or delete.  Save adds the current station.  Click a column heading to sort by it (again: the other way).')
 		self.bms.setHorizontalHeaderLabels(['Name', 'MHz', 'Mode', 'Hits', 'Used'])
@@ -3823,26 +3810,39 @@ class Shack(QMainWindow):
 			b.clicked.connect(self.freeze)
 
 		self.labels = {}		# control: its row label
+		self.groups = {}		# group box: the controls in it; it shows while any of them does (only)
+		self.wide = (self.freq, self.vforow, self.filrow, self.bwrow, self.ovl, self.adc, self.power, self.pttrow, self.txrow)		# controls that take the spare width too
 		g = QGridLayout()
-		g.setColumnStretch(2, 1)		# empty column 2 takes the spare width: adjusters stay narrow in column 1, meters span 1-2
-		for row, (name, w) in enumerate([('Radio', self.radio), ('Frequency', self.freq), ('VFO', self.vforow), ('Mode', self.mode), ('Filter', self.filrow), ('Volume', self.vol), ('Squelch', self.sq), ('Backlight', self.lamp), ('Screensaver', self.scr), ('Preamp', self.sw['pre']), ('RF gain', self.rfg), ('AGC', self.agc), ('Preamp', self.pa), ('ATT', self.ra), ('Roofing', self.roof), ('Display', self.disp),
-				('IF reduction', self.ifr), ('LNA reduction', self.lna), ('Antenna', self.ant), ('Bandwidth', self.bwrow), ('Overload', self.ovl), ('ADC', self.adc), ('Signal', self.smeter), ('SWR', self.swr), ('Power', self.power), ('PTT', self.pttrow), ('TX level', self.txrow)]):
+		g.setColumnStretch(2, 1)		# empty column 2 takes the spare width: adjusters stay narrow in column 1
+		for row, (name, w) in enumerate([('Radio', self.radio), ('Frequency', self.freq)]):
 			self.labels[w] = QLabel(name)
-			w.installEventFilter(self)		# the label greys out with its control (eventFilter)
 			g.addWidget(self.labels[w], row, 0)
-			g.addWidget(w, row, 1, 1, 2 if w in (self.freq, self.vforow, self.filrow, self.bwrow, self.ovl, self.adc, self.smeter, self.power, self.pttrow, self.txrow) else 1)
-		self.show_tx(False)
+			g.addWidget(w, row, 1, 1, 2 if w in self.wide else 1)
+		boxes = QGridLayout()		# the groups, two across; an empty row (every group in it hidden) takes no room
+		boxes.addWidget(self.group('Receive', 'rx', [('VFO', self.vforow), ('Mode', self.mode), ('Filter', self.filrow), ('Bandwidth', self.bwrow), ('Volume', self.vol), ('Squelch', self.sq), ('AGC', self.agc)]), 0, 0)
+		boxes.addWidget(self.group('RF front end', 'rf', [('Antenna', self.ant), ('IF reduction', self.ifr), ('LNA reduction', self.lna), ('Preamp', self.sw['pre']), ('Preamp', self.pa), ('ATT', self.ra), ('Roofing', self.roof), ('RF gain', self.rfg),
+			[self.sw['att'], self.sw['notch'], self.sw['dab'], self.sw['hdr']], ('ADC', self.adc), ('Overload', self.ovl)]), 0, 1)
+		boxes.addWidget(self.group('Noise', 'noise', [[self.sw['nb'], self.nbdb, self.nbr, self.lvl['nb']], [self.sw['nr'], self.nrk, self.nrdb, self.lvl['nr']]]), 1, 0)
+		boxes.addWidget(self.group('Outputs', 'out', [[self.sw['digi'], self.sw['wf'], self.dec.scopeb], [self.dec.recb, self.dec.iqb]]), 1, 1)
+		boxes.addWidget(self.group('Transmit', 'tx', [('Power', self.power), ('PTT', self.pttrow), ('SWR', self.swr), ('TX level', self.txrow)]), 2, 0)
+		boxes.addWidget(self.group('Display', 'disp', [('Backlight', self.lamp), ('Screensaver', self.scr), ('Display', self.disp)]), 2, 1)
+		for c in (0, 1):
+			boxes.setColumnStretch(c, 1)
 		row += 1
-		g.addLayout(switches, row, 0, 1, 3)
+		g.addLayout(boxes, row, 0, 1, 3)
+		row += 1
+		self.labels[self.smeter] = QLabel('Signal')		# the meter you watch: full width under the groups
+		self.smeter.installEventFilter(self)
+		g.addWidget(self.labels[self.smeter], row, 0)
+		g.addWidget(self.smeter, row, 1, 1, 2)
+		self.show_tx(False)
 		self.helpw = None
-		more = QHBoxLayout()		# second button row
+		more = QHBoxLayout()		# Help, Save
 		hb = QPushButton('Help', toolTip='What everything does (F1)')
 		hb.clicked.connect(self.help)
 		QShortcut(QKeySequence.StandardKey.HelpContents, self, self.help)
 		more.addWidget(hb)
-		more.addWidget(self.dec.scopeb)
-		more.addWidget(self.dec.recb)
-		more.addWidget(self.dec.iqb)
+		more.addWidget(self.save)
 		more.addStretch()
 		row += 1
 		g.addLayout(more, row, 0, 1, 3)
@@ -4161,10 +4161,41 @@ class Shack(QMainWindow):
 			w.setVisible(w in live)
 			if w in self.labels:
 				self.labels[w].setVisible(w in live)
+		for box, ws in self.groups.items():		# a group with none of this radio's controls goes too
+			box.setVisible(any(w in live for w in ws))
 		if hidden and not self.tabs.isHidden():		# the tabs come back (no radio = none): the divider where it was last left, 2:1 the first time
 			self.split.setSizes(self.bm.pref('split', [2000, 1000]))
 		return
 	# only
+
+	'''-------------------------------------------------------------------
+		one group box of the radio panel: rows are (label, control) or a list of widgets on one line
+		name: its object name, for its color in styles.py
+	-------------------------------------------------------------------'''
+
+	def group(self, title, name, rows):
+		box = QGroupBox(title, objectName=name)
+		gl = QGridLayout(box)
+		gl.setColumnStretch(2, 1)
+		self.groups[box] = []
+		for row, r in enumerate(rows):
+			if isinstance(r, tuple):		# a labelled row
+				text, w = r
+				self.labels[w] = QLabel(text)
+				w.installEventFilter(self)		# the label greys out with its control (eventFilter)
+				gl.addWidget(self.labels[w], row, 0)
+				gl.addWidget(w, row, 1, 1, 2 if w in self.wide else 1)
+				self.groups[box].append(w)
+			else:		# a line of buttons and their boxes
+				h = QHBoxLayout()
+				for w in r:
+					h.addWidget(w)
+					self.groups[box].append(w)
+				h.addStretch()		# buttons keep their size when others are hidden
+				gl.addLayout(h, row, 0, 1, 3)
+		gl.setRowStretch(len(rows), 1)		# a group taller than it needs (its neighbour is) keeps its rows at the top
+		return box
+	# group
 
 	'''-------------------------------------------------------------------
 		close the radio, unkeyed, and hide its controls
