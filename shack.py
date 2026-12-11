@@ -36,13 +36,13 @@ HELP = '''
 <h3>RSPdx</h3>
 <table cellspacing="4">
 <tr><td><b>Mode</b></td><td>LSB, USB, AM, NBFM (voice FM: NOAA weather, repeaters, 2 m packet), WBFM (broadcast FM)</td></tr>
-<tr><td><b>Volume</b></td><td>0 to 1</td></tr>
+<tr><td><b>Volume</b></td><td>0 to 1. Mute takes it to 0, click again for where it was (turning Volume up unmutes too; bookmarks keep the unmuted level). Every radio has it</td></tr>
 <tr><td><b>Squelch</b></td><td>-120 to -20 dBFS, any mode: the speaker stays quiet while Signal reads below it (opens at the setting, closes 2 dB under it 0.3 s later). Set it a few dB over what Signal reads on an empty channel. Off at the bottom. Digital out (the decoders) is never squelched. Kept in bookmarks</td></tr>
 <tr><td><b>AGC</b></td><td>SSB only (AM levels itself on the carrier). Fast: back up in 100 ms; Mid: holds 0.5 s, back up in 0.5 s; Slow: holds 1 s, back up in 2 s (steadier for FT8, JS8, WSPR); Off: the gain stays where it was when you switched it off, so set the level with IF reduction. Kept in bookmarks</td></tr>
 <tr><td><b>IF reduction</b></td><td>20-59 dB; more = less gain</td></tr>
 <tr><td><b>LNA reduction</b></td><td>0 = most gain; the top end depends on the band</td></tr>
 <tr><td><b>Antenna</b></td><td>A, B or C</td></tr>
-<tr><td><b>Bandwidth</b></td><td>SSB only: the receive filter's edges, in Hz from the dial (the same as audio Hz in SSB). Narrow 300-2100 Hz, Normal 300-3100, Wide 200-3300, Digital 200-3000 (for decoders), or Custom: set Low and High yourself (50-4500 Hz, at least 200 apart). Raise Low to cut boomy bass (400-500 Hz takes most of it off, and the AGC then lifts the rest of the voice); lower High to cut hiss and a station next door. Bookmarks keep both</td></tr>
+<tr><td><b>Bandwidth</b></td><td>SSB only: the receive filter's edges, in Hz from the dial (the same as audio Hz in SSB). 1.8 kHz = 300-2100 Hz, 2.8 kHz = 300-3100, 3.1 kHz = 200-3300, Digital = 200-3000 (for decoders), or Custom: set the low and high edges yourself in the two boxes (50-4500 Hz, at least 200 apart). Raise Low to cut boomy bass (400-500 Hz takes most of it off, and the AGC then lifts the rest of the voice); lower High to cut hiss and a station next door. Bookmarks keep both</td></tr>
 <tr><td><b>Overload</b></td><td>red while the RSPdx reports RF overload; the count is since it started</td></tr>
 <tr><td><b>ADC</b></td><td>everything coming into the RSPdx. Red above -6 dBFS: raise IF or LNA reduction</td></tr>
 <tr><td><b>Signal</b></td><td>level inside the passband, dBFS</td></tr>
@@ -618,7 +618,7 @@ class Bookmarks:		# bookmarks.db next to shack.py: one list for every radio; a r
 class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON lines on its stdout; same face as civ.Rig
 	MODES = ['LSB', 'USB', 'AM', 'NBFM', 'WBFM']
 	AGCS = {'Fast': 'fast', 'Mid': 'mid', 'Slow': 'slow', 'Off': 'off'}		# AGC box: rspdx's agc command
-	BANDWIDTHS = ['Narrow voice  1.8 kHz', 'Normal voice  2.8 kHz', 'Wide voice  3.1 kHz', 'Digital  2.8 kHz', 'Custom']		# bw 0-4, SSB only; Custom's edges: bwc
+	BANDWIDTHS = ['1.8 kHz', '2.8 kHz', '3.1 kHz', 'Digital', 'Custom']		# bw 0-4, SSB only (edges in control.cpp); Custom's edges: bwc
 	SQ = (-121, -20)		# Squelch box, dBFS; the bottom is Off (sq 0)
 	SWITCHES = {'notch': 'RF notch', 'dab': 'DAB notch', 'hdr': 'HDR', 'digi': 'Digital out', 'wf': 'Waterfall', 'nb': 'Noise blanker', 'nr': 'Noise reduction'}		# rspdx command: button
 	NRK = {'RNNoise': 'rnnoise', 'Specbleach': 'specbleach'}		# noise reduction box: rspdx's nrk command
@@ -3579,7 +3579,10 @@ class Shack(QMainWindow):
 		h.addWidget(self.pwr)
 		h.addWidget(self.pwrv)
 		self.vol = QDoubleSpinBox(decimals=2, minimum=0, maximum=1, singleStep=0.01, keyboardTracking=False)		# 0.01: the X6200's own steps (0-100)
-		self.vol.valueChanged.connect(lambda v: self.rig and self.rig.set('v', v))
+		self.vol.valueChanged.connect(self.vol_changed)
+		self.mute = QPushButton('Mute', checkable=True, toolTip='Volume to 0; click again for where it was. Turning the volume up unmutes')
+		self.mute.clicked.connect(self.muted)
+		self.unmute, self.mute_at = 0.0, 0.0		# the volume to go back to; when Mute went on
 		self.sq = QSpinBox(minimum=0, maximum=5, keyboardTracking=False, toolTip='The radio\'s squelch for this VFO: 0 = always open, 5 = strong signals only')		# TH-D75
 		self.sq.valueChanged.connect(lambda v: self.rig and (self.rig.set('sql', round(v * 2.55)) if isinstance(self.rig, civ.Rig) else self.rig.set('sq', v)))		# CI-V: % -> 0-255
 		self.lamp = QComboBox(toolTip='The radio\'s display backlight')
@@ -3622,17 +3625,18 @@ class Shack(QMainWindow):
 		self.ant.activated.connect(lambda i: self.rig and self.rig.set('ant', self.ant.itemText(i)))
 		self.ovl = QLabel()		# RF overload: blank until the first one
 		self.bwrow = QWidget()		# preset, and Custom's two edges
-		self.bw = QComboBox()
+		self.bw = QComboBox(toolTip='SSB receive filter, Hz from the dial: 1.8 kHz = 300-2100, 2.8 kHz = 300-3100, 3.1 kHz = 200-3300, Digital = 200-3000 (for decoders), Custom = the two boxes')
 		self.bw.addItems(Rspdx.BANDWIDTHS)
 		self.bw.activated.connect(lambda i: self.rig and self.rig.set('bw', i))
-		self.bwl = QSpinBox(minimum=50, maximum=2000, singleStep=50, value=300, prefix='Low ', suffix=' Hz', keyboardTracking=False, toolTip='Custom: low edge, Hz from the dial. Raise it to cut boomy bass')
-		self.bwh = QSpinBox(minimum=1000, maximum=4500, singleStep=50, value=2700, prefix='High ', suffix=' Hz', keyboardTracking=False, toolTip='Custom: high edge, Hz from the dial. Lower it to cut hiss and splatter from next door')
+		self.bwl = QSpinBox(minimum=50, maximum=2000, singleStep=50, value=300, keyboardTracking=False, toolTip='Custom: low edge, Hz from the dial. Raise it to cut boomy bass')
+		self.bwh = QSpinBox(minimum=1000, maximum=4500, singleStep=50, value=2700, suffix=' Hz', keyboardTracking=False, toolTip='Custom: high edge, Hz from the dial. Lower it to cut hiss and splatter from next door')
 		for w in (self.bwl, self.bwh):
 			w.valueChanged.connect(lambda v: self.rig and self.rig.set('bwc', (self.bwl.value(), self.bwh.value())))
 		h = QHBoxLayout(self.bwrow)
 		h.setContentsMargins(0, 0, 0, 0)
 		h.addWidget(self.bw)
 		h.addWidget(self.bwl)
+		h.addWidget(QLabel('-'))
 		h.addWidget(self.bwh)
 		h.addStretch()
 		self.sw = {}		# rspdx command: toggle button
@@ -3819,7 +3823,7 @@ class Shack(QMainWindow):
 			g.addWidget(self.labels[w], row, 0)
 			g.addWidget(w, row, 1, 1, 2 if w in self.wide else 1)
 		boxes = QGridLayout()		# the groups, two across; an empty row (every group in it hidden) takes no room
-		boxes.addWidget(self.group('Receive', 'rx', [('VFO', self.vforow), ('Mode', self.mode), ('Filter', self.filrow), ('Bandwidth', self.bwrow), ('Volume', self.vol), ('Squelch', self.sq), ('AGC', self.agc)]), 0, 0)
+		boxes.addWidget(self.group('Receive', 'rx', [('VFO', self.vforow), ('Mode', self.mode), ('Filter', self.filrow), ('Bandwidth', self.bwrow), ('Volume', self.vol, self.mute), ('Squelch', self.sq), ('AGC', self.agc)]), 0, 0)
 		boxes.addWidget(self.group('RF front end', 'rf', [('Antenna', self.ant), ('IF reduction', self.ifr), ('LNA reduction', self.lna), ('Preamp', self.sw['pre']), ('Preamp', self.pa), ('ATT', self.ra), ('Roofing', self.roof), ('RF gain', self.rfg),
 			[self.sw['att'], self.sw['notch'], self.sw['dab'], self.sw['hdr']], ('ADC', self.adc), ('Overload', self.ovl)]), 0, 1)
 		boxes.addWidget(self.group('Noise', 'noise', [[self.sw['nb'], self.nbdb, self.nbr, self.lvl['nb']], [self.sw['nr'], self.nrk, self.nrdb, self.lvl['nr']]]), 1, 0)
@@ -4163,13 +4167,41 @@ class Shack(QMainWindow):
 				self.labels[w].setVisible(w in live)
 		for box, ws in self.groups.items():		# a group with none of this radio's controls goes too
 			box.setVisible(any(w in live for w in ws))
+		self.mute.setVisible(self.vol in live)
 		if hidden and not self.tabs.isHidden():		# the tabs come back (no radio = none): the divider where it was last left, 2:1 the first time
 			self.split.setSizes(self.bm.pref('split', [2000, 1000]))
 		return
 	# only
 
 	'''-------------------------------------------------------------------
-		one group box of the radio panel: rows are (label, control) or a list of widgets on one line
+		Mute: volume to 0 and back; the Volume box, the radio's reports
+	-------------------------------------------------------------------'''
+
+	def muted(self, on):
+		if on:
+			self.unmute, self.mute_at = self.vol.value(), time.monotonic()
+			self.vol.setValue(0)		# goes to the radio like any change
+		else:
+			self.vol.setValue(self.unmute)
+		return
+	# muted
+
+	def vol_changed(self, v):		# the Volume box, by hand (or Mute)
+		if v > 0 and self.mute.isChecked():		# turned up while muted: that's unmuting
+			self.mute.setChecked(False)
+		if self.rig:
+			self.rig.set('v', v)
+		return
+	# vol_changed
+
+	def vol_reported(self, v):		# the radio's own volume; a report already on its way when Mute went on doesn't count
+		if v > 0 and self.mute.isChecked() and time.monotonic() - self.mute_at > 1.5:		# its knob turned up
+			self.mute.setChecked(False)
+		return
+	# vol_reported
+
+	'''-------------------------------------------------------------------
+		one group box of the radio panel: rows are (label, control[, widget beside it]) or a list of widgets on one line
 		name: its object name, for its color in styles.py
 	-------------------------------------------------------------------'''
 
@@ -4179,12 +4211,14 @@ class Shack(QMainWindow):
 		gl.setColumnStretch(2, 1)
 		self.groups[box] = []
 		for row, r in enumerate(rows):
-			if isinstance(r, tuple):		# a labelled row
-				text, w = r
+			if isinstance(r, tuple):		# a labelled row; a third item sits to the right of the control
+				text, w, *extra = r
 				self.labels[w] = QLabel(text)
 				w.installEventFilter(self)		# the label greys out with its control (eventFilter)
 				gl.addWidget(self.labels[w], row, 0)
 				gl.addWidget(w, row, 1, 1, 2 if w in self.wide else 1)
+				for x in extra:
+					gl.addWidget(x, row, 2, Qt.AlignmentFlag.AlignLeft)
 				self.groups[box].append(w)
 			else:		# a line of buttons and their boxes
 				h = QHBoxLayout()
@@ -4210,7 +4244,7 @@ class Shack(QMainWindow):
 		self.vfomem, self.vfo_on = {}, None
 		if self.rig:
 			if isinstance(self.rig, Rspdx) and self.rig.ok:		# start here next time
-				self.bm.set_last('RSPdx', round(self.rig.state['mhz'] * 1e6), self.rig.state['mode'].upper(), self.rig.settings())
+				self.bm.set_last('RSPdx', round(self.rig.state['mhz'] * 1e6), self.rig.state['mode'].upper(), self.settings())
 			if isinstance(self.rig, (civ.Rig, cat.Rig)) and (self.rig.tx or self.pttb.isChecked()):		# the button may be ahead of the radio's report
 				self.rig.ptt(False)
 			if isinstance(self.rig, civ.Rig) and self.wfb.isChecked():
@@ -4236,7 +4270,7 @@ class Shack(QMainWindow):
 		self.swr.setStyleSheet('')
 		self.filw.setText('')
 		quiet(self.fil, self.fil.setCurrentIndex, -1)
-		for b in (*self.sw.values(), *self.vfo.values(), self.wfb):
+		for b in (*self.sw.values(), *self.vfo.values(), self.wfb, self.mute):
 			b.setChecked(False)
 		self.freeze(False)
 		self.wf.clear()
@@ -4978,12 +5012,14 @@ class Shack(QMainWindow):
 				quiet(self.nbdb, self.nbdb.setValue, v)
 		elif k == 'v':
 			quiet(self.vol, self.vol.setValue, v)
+			self.vol_reported(v)
 		elif k == 'sq':		# TH-D75 0-5; RSPdx dBFS, 0 = off (the box's bottom)
 			quiet(self.sq, self.sq.setValue, v or self.sq.minimum())
 		elif k == 'lamp' and 0 <= v < self.lamp.count():
 			quiet(self.lamp, self.lamp.setCurrentIndex, v)
 		elif k == 'vol':		# CI-V AF level 0-255
 			quiet(self.vol, self.vol.setValue, v / 255)
+			self.vol_reported(v / 255)
 		elif k in ('nbl', 'nrl'):		# CI-V NB / NR level 0-255
 			quiet(self.lvl[k[:2]], self.lvl[k[:2]].setValue, round(v / 2.55))
 		elif k == 'rfg':		# CI-V RF gain 0-255
@@ -5397,10 +5433,13 @@ class Shack(QMainWindow):
 
 	def settings(self):
 		if isinstance(self.rig, Rspdx):
-			return self.rig.settings()
+			s = self.rig.settings()
+			if self.mute.isChecked() and 'v' in s:		# a bookmark keeps the volume Mute goes back to
+				s['v'] = self.unmute
+			return s
 		if isinstance(self.rig, d75.Rig):		# the band it's on, nothing else yet
 			return {'vfo': self.rig.vfo}
-		s = {'v': self.vol.value(), 'rfg': self.rfg.value(), 'nbl': self.lvl['nb'].value(), 'nrl': self.lvl['nr'].value(), **{k: int(self.sw[k].isChecked()) for k in ('nb', 'nr')}}
+		s = {'v': self.unmute if self.mute.isChecked() else self.vol.value(), 'rfg': self.rfg.value(), 'nbl': self.lvl['nb'].value(), 'nrl': self.lvl['nr'].value(), **{k: int(self.sw[k].isChecked()) for k in ('nb', 'nr')}}
 		if isinstance(self.rig, cat.Rig):
 			s.update(pa=self.pa.currentIndex(), ra=self.ra.currentIndex(), roof=self.roof.currentText())
 		else:
