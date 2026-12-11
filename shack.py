@@ -55,7 +55,7 @@ HELP = '''
 <tr><td><b>Digital out</b></td><td>48 kHz 16-bit mono audio as UDP to 127.0.0.1:7355, for decode.py, xara-monitor, direwolf</td></tr>
 <tr><td><b>Waterfall</b></td><td>web page at http://localhost:8700/ (opens a browser if none connects)</td></tr>
 <tr><td><b>Noise blanker</b></td><td>SSB and AM. The dB box is the trigger level: lower catches more, and changing it turns the blanker on. /s is pulses blanked per second: about 1/s for the electric fence; dozens on plain noise means the level is too low</td></tr>
-<tr><td><b>Noise reduction</b></td><td>RNNoise, a neural network trained on speech: takes the hiss and noise floor out from under voice. Like SDRconnect's NR it won't dig very weak signals out of heavy noise, and it can chop up music and CW, so turn it off for those (it's off in WBFM). Digital out (the decoders) gets the audio before it</td></tr>
+<tr><td><b>Noise reduction</b></td><td>takes the hiss and noise floor out from under voice; the box next to it picks which. RNNoise is a neural network trained on speech: strong, but it has no level and can eat consonants on weak or slightly off-tune SSB. Specbleach (libspecbleach) follows the noise floor and subtracts it, with no idea what speech is; the dB box is the most it takes off (10 dB is a good start; above about 16 it does little more). Neither digs very weak signals out of heavy noise, and both can chop up music and CW, so turn it off for those (it's off in WBFM). Digital out (the decoders) gets the audio before it</td></tr>
 <tr><td><b>Save</b></td><td>bookmarks frequency, mode and settings (or updates the bookmark already there)</td></tr>
 </table>
 
@@ -621,6 +621,7 @@ class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON
 	BANDWIDTHS = ['Narrow voice  1.8 kHz', 'Normal voice  2.8 kHz', 'Wide voice  3.1 kHz', 'Digital  2.8 kHz']		# bw 0-3, SSB only
 	SQ = (-121, -20)		# Squelch box, dBFS; the bottom is Off (sq 0)
 	SWITCHES = {'notch': 'RF notch', 'dab': 'DAB notch', 'hdr': 'HDR', 'digi': 'Digital out', 'wf': 'Waterfall', 'nb': 'Noise blanker', 'nr': 'Noise reduction'}		# rspdx command: button
+	NRK = {'RNNoise': 'rnnoise', 'Specbleach': 'specbleach'}		# noise reduction box: rspdx's nrk command
 
 	'''-------------------------------------------------------------------
 		starts the rspdx program (C++ demodulators) as a child process
@@ -687,6 +688,9 @@ class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON
 			self.emit('agc', st['agc'])
 		if 'sq' in st:		# nor one from before 2026-12-02
 			self.emit('sq', st['sq'])
+		if 'nrk' in st:		# nor one from before 2026-12-11
+			self.emit('nrk', st['nrk'])
+			self.emit('nrdb', st['nrdb'])
 		self.emit('ovl', (st['ovl'], st['ovln']))
 	# show
 
@@ -694,7 +698,7 @@ class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON
 		what a bookmark keeps for the RSPdx, and putting it back
 	-------------------------------------------------------------------'''
 
-	KEEP = ('v', 'if', 'lna', 'ant', 'notch', 'dab', 'hdr', 'bw', 'nb', 'nr', 'ref', 'agc', 'sq')		# ref: the waterfall's reference level, dB
+	KEEP = ('v', 'if', 'lna', 'ant', 'notch', 'dab', 'hdr', 'bw', 'nb', 'nr', 'nrk', 'nrdb', 'ref', 'agc', 'sq')		# ref: the waterfall's reference level, dB
 
 	def settings(self):
 		return {k: self.state[k] for k in self.KEEP if k in self.state}
@@ -750,6 +754,8 @@ class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON
 			self.send(f'bw {v}')
 		elif k == 'agc':
 			self.send(f'agc {v}')
+		elif k in ('nrk', 'nrdb'):		# noise reduction kind (rnnoise, specbleach) and Specbleach's level, dB
+			self.send(f'{k} {v}')
 		elif k == 'sq':
 			self.send(f'sq {v if v > self.SQ[0] else 0}')
 		elif k == 'ref':
@@ -3619,6 +3625,11 @@ class Shack(QMainWindow):
 		self.nbdb = QSpinBox(minimum=8, maximum=20, value=12, suffix=' dB', keyboardTracking=False, toolTip='Blanker trigger level; changing it turns the blanker on')
 		self.nbdb.valueChanged.connect(lambda v: self.rig and self.rig.set('nbdb', v))
 		self.nbr = QLabel(toolTip='Blanker pulses per second')
+		self.nrk = QComboBox(toolTip='Which noise reduction: RNNoise (speech-trained, no level) or Specbleach (follows the noise floor; level in the dB box)')
+		self.nrk.addItems(Rspdx.NRK)
+		self.nrk.activated.connect(lambda i: self.rig and self.rig.set('nrk', Rspdx.NRK[self.nrk.itemText(i)]))
+		self.nrdb = QSpinBox(minimum=3, maximum=40, value=10, suffix=' dB', keyboardTracking=False, toolTip='Specbleach: the most it takes off the noise floor. 10 dB is a good start; above about 16 it does little more')
+		self.nrdb.valueChanged.connect(lambda v: self.rig and self.rig.set('nrdb', v))
 		self.lvl = {}		# CI-V NB and NR levels, %; usable while their switch is on
 		for k, what in (('nb', 'noise blanker'), ('nr', 'noise reduction')):
 			w = self.lvl[k] = QSpinBox(minimum=0, maximum=100, singleStep=5, suffix=' %', keyboardTracking=False, toolTip=f'The radio\'s {what} level; turn the {what} on to change it')
@@ -3631,6 +3642,9 @@ class Shack(QMainWindow):
 			if k == 'nb':		# its level and rate sit next to it
 				switches.addWidget(self.nbdb)
 				switches.addWidget(self.nbr)
+			if k == 'nr':		# RSPdx: which one, and Specbleach's level
+				switches.addWidget(self.nrk)
+				switches.addWidget(self.nrdb)
 			if k in self.lvl:		# CI-V: the radio's level
 				switches.addWidget(self.lvl[k])
 		self.sw['pre'] = QPushButton('On', checkable=True)		# CI-V radios; has its own row (Preamp) above RF gain
@@ -3638,7 +3652,7 @@ class Shack(QMainWindow):
 		for k in ('pre', 'att'):
 			self.sw[k].clicked.connect(lambda on, k=k: self.rig and self.rig.set(k, on))
 		switches.insertWidget(0, self.sw['att'])
-		self.sw['nr'].setToolTip('RNNoise: removes the noise floor under voice (SSB, AM). Turn off for very weak signals, music and CW; Digital out is unaffected')
+		self.sw['nr'].setToolTip('Removes the noise floor under voice (SSB, AM); RSPdx: the box next to it picks which. Turn off for very weak signals, music and CW; Digital out is unaffected')
 		self.save = QPushButton('Save', toolTip='Bookmark this frequency and mode with the radio\'s settings (updates it if it\'s already there)')
 		self.save.clicked.connect(self.bm_save)
 		switches.addWidget(self.save)
@@ -3711,7 +3725,7 @@ class Shack(QMainWindow):
 		self.pcmkey = 'pcm'		# the Audio level box's setting: 'pcm' for xara, 'pkpcm' for packet (direwolf plays much louder)
 		self.dec.oniq = lambda f: isinstance(self.rig, Rspdx) and self.rig.send(f'iq {f or 0}')
 		self.dec.recname = lambda: f'{self.freq.hz / 1e6:.6f}-{self.mode.currentText()}'
-		self.rsp = (self.dec.row, self.dec.spec, self.dec.text, self.dec.scopeb, self.dec.recb, self.dec.iqb, self.ifr, self.lna, self.ant, self.ovl, self.bw, *(self.sw[k] for k in Rspdx.SWITCHES), self.nbdb, self.nbr, self.save, self.adc, self.tabs)		# RSPdx controls
+		self.rsp = (self.dec.row, self.dec.spec, self.dec.text, self.dec.scopeb, self.dec.recb, self.dec.iqb, self.ifr, self.lna, self.ant, self.ovl, self.bw, *(self.sw[k] for k in Rspdx.SWITCHES), self.nbdb, self.nbr, self.nrk, self.nrdb, self.save, self.adc, self.tabs)		# RSPdx controls
 		self.smeter = QProgressBar(minimum=-54, maximum=60, value=-54, format='S0')		# 705: S-units; RSPdx: dBFS (open_rx)
 		self.swr = QLabel(toolTip='The radio\'s SWR meter while transmitting; the last reading stays until the next transmission')
 		self.tx = QLabel('RX')
@@ -4891,9 +4905,17 @@ class Shack(QMainWindow):
 				self.bw.setEnabled(v in ('LSB', 'USB'))
 				self.sw['nb'].setEnabled(v != 'WBFM')
 				self.nbdb.setEnabled(v != 'WBFM')
+				self.nrk.setEnabled(v != 'WBFM')
+				self.nrdb.setEnabled(v != 'WBFM' and self.nrk.currentText() == 'Specbleach')
 			self.levels()
 		elif k == 'bw':
 			self.bw.setCurrentIndex(v)
+		elif k == 'nrk':		# RSPdx noise reduction: rnnoise or specbleach
+			name = next((n for n, x in Rspdx.NRK.items() if x == v), 'RNNoise')
+			quiet(self.nrk, self.nrk.setCurrentText, name)
+			self.nrdb.setEnabled(self.nrk.isEnabled() and v == 'specbleach')		# RNNoise has no level
+		elif k == 'nrdb':
+			quiet(self.nrdb, self.nrdb.setValue, v)
 		elif k == 'fil' and 1 <= v <= 3:		# CI-V filter preset, from the 04 reply
 			quiet(self.fil, self.fil.setCurrentIndex, v - 1)
 		elif k == 'width':		# CI-V passband of the filter in use, Hz; 0 = the radio sent something unreadable

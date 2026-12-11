@@ -1,6 +1,7 @@
 #include "demod.h"
 #include <liquid/liquid.h>
 #include <rnnoise.h>
+#include <specbleach_denoiser.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -326,16 +327,26 @@ private:
 //
 // ---------------------------------------------------------
 
-class Denoise {		// RNNoise (speech-trained noise suppression) only runs at 48 kHz in 480-sample (10 ms) frames: up to 48 kHz, frames, back down
+class Denoise {		// noise reduction on the audio, in place; the length may vary a little per call, the rate doesn't
 	public:
-		explicit Denoise(double rate) : r_up(48000.0f / rate), r_down(rate / 48000.0f),
+		virtual ~Denoise() = default;
+		virtual void run(std::vector<float> &audio, int db) = 0;		// db: the most reduction, for the kinds that take one
+};		// class Denoise
+
+// ---------------------------------------------------------
+//
+// ---------------------------------------------------------
+
+class Rnn : public Denoise {		// RNNoise (speech-trained noise suppression) only runs at 48 kHz in 480-sample (10 ms) frames: up to 48 kHz, frames, back down
+	public:
+		explicit Rnn(double rate) : r_up(48000.0f / rate), r_down(rate / 48000.0f),
 			up(msresamp_rrrf_create(r_up, 60.0f)), down(msresamp_rrrf_create(r_down, 60.0f)), st(rnnoise_create(nullptr)) {}
-		~Denoise() {
+		~Rnn() override {
 			msresamp_rrrf_destroy(up);
 			msresamp_rrrf_destroy(down);
 			rnnoise_destroy(st);
 		}
-		void run(std::vector<float> &audio) {		// in place; the length varies a little per call (whole frames only), the rate doesn't
+		void run(std::vector<float> &audio, int) override {		// whole frames only, so the length varies a little
 			size_t n0 = in48.size();
 			unsigned int k = 0;
 			in48.resize(n0 + static_cast<size_t>(audio.size() * r_up) + 64);
@@ -361,7 +372,35 @@ class Denoise {		// RNNoise (speech-trained noise suppression) only runs at 48 k
 		DenoiseState *st;
 		std::vector<float> in48, out48;
 		std::array<float, frame> x{}, y{};
-};		// class Denoise
+};		// class Rnn
+
+// ---------------------------------------------------------
+//
+// ---------------------------------------------------------
+
+class Bleach : public Denoise {		// libspecbleach: spectral subtraction under a running noise-floor estimate, no speech model; at the audio rate, 25.6 ms frames (that much delay)
+	public:
+		explicit Bleach(double rate) : st(specbleach_denoiser_initialize(static_cast<uint32_t>(rate), 25.6f, SPECBLEACH_INIT_LOW_LATENCY)),
+			p(specbleach_denoiser_get_default_parameters()) {
+			p.adaptive_noise = true;		// keeps learning the noise floor; no noise-only stretch to capture first
+		}
+		~Bleach() override { specbleach_denoiser_free(st); }
+		void run(std::vector<float> &audio, int db) override {
+			if (db != loaded) {
+				float gain = std::pow(10.0f, -db / 20.0f);
+				p.reduction_gain = gain;		// broadband noise floor
+				p.tonal_reduction_gain = gain;		// steady tones (carriers) get the same, not more
+				specbleach_denoiser_load_parameters(st, &p, sizeof p);
+				loaded = db;
+			}
+			if (!audio.empty()) specbleach_denoiser_process(st, static_cast<uint32_t>(audio.size()), audio.data(), audio.data());		// a failed initialize leaves st null: then it does nothing
+		}
+
+	private:
+		specbleach_denoiser *st;
+		SpecbleachDenoiserParameters p;
+		int loaded = -1;
+};		// class Bleach
 
 Demod::~Demod() = default;		// here, where Denoise is complete
 
@@ -369,9 +408,14 @@ void Demod::finish(std::vector<float> &audio, float vol, bool limit, bool denois
 	if (tap) {
 		lim.run(audio, clean, audio_rate);
 	}
-	bool on = nr && denoise;
-	if (on != bool(den)) den = on ? std::make_unique<Denoise>(audio_rate) : nullptr;
-	if (den) den->run(audio);
+	int kind = nr && denoise ? nr_kind : -1;		// -1: none
+	if (kind != den_kind) {
+		den.reset();
+		if (kind == 0) den = std::make_unique<Rnn>(audio_rate);
+		if (kind == 1) den = std::make_unique<Bleach>(audio_rate);
+		den_kind = kind;
+	}
+	if (den) den->run(audio, nr_db);
 	for (float &s : audio) s = limit ? std::clamp(s * vol, -0.9f, 0.9f) : s * vol;
 }
 

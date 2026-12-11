@@ -8,7 +8,7 @@
 #include <vector>
 
 using IQ = std::vector<std::complex<float>>;
-class Denoise;		// demod.cpp: RNNoise
+class Denoise;		// demod.cpp: RNNoise or libspecbleach
 
 class Limiter {		// the decoder feed's ceiling: turns the gain down ahead of a peak (2 ms look-ahead) instead of clipping it, so loud peaks don't splatter; back up over 50 ms
 public:
@@ -54,10 +54,13 @@ public:
 	float nb_db = 12;		// trigger: this far over the running power
 	uint64_t nb_pulses = 0;		// pulses blanked; the caller reads and resets
 	int agc = 2;		// SSB AGC: 0 off (gain held where it is), 1 slow, 2 mid, 3 fast; rspdx follows agc_speed
-	bool nr = false;		// RNNoise on the audio after the decoder tap; rspdx follows nr_on
+	bool nr = false;		// noise reduction on the audio after the decoder tap; rspdx follows nr_on
+	int nr_kind = 0;		// 0 RNNoise, 1 libspecbleach; rspdx follows nr_kind
+	int nr_db = 10;		// libspecbleach's most reduction, dB; rspdx follows nr_db
 protected:
 	void finish(std::vector<float> &audio, float vol, bool limit = true, bool denoise = true);		// audio holds the pre-volume signal; copies it to clean if tapped, denoises if nr (and the mode allows it), then applies volume
-	std::unique_ptr<Denoise> den;		// made when nr goes on, dropped when it goes off
+	std::unique_ptr<Denoise> den;		// made when nr goes on or the kind changes, dropped when it goes off
+	int den_kind = -1;		// the kind den is
 	Limiter lim;		// on clean
 };
 

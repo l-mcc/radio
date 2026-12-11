@@ -91,7 +91,10 @@ extern bool digi_on;		// decoder feed wanted: 48 kHz s16 mono, UDP 127.0.0.1:735
 extern int agc_speed;		// SSB AGC: 0 off (gain held), 1 slow, 2 mid, 3 fast (agc command)
 extern bool nb_on;		// noise blanker wanted (SSB, AM)
 extern int nb_db;		// its trigger, dB over the running power
-extern bool nr_on;		// noise reduction (RNNoise) wanted
+extern bool nr_on;		// noise reduction wanted
+extern int nr_kind;		// which: 0 RNNoise, 1 libspecbleach (nrk command)
+extern int nr_db;		// libspecbleach's most reduction, dB (nrdb command)
+extern const char *const NR_NAMES[2];		// nrk's words, by nr_kind
 extern int sq_db;		// speaker squelch, dBFS on the signal meter; 0 = off (sq command)
 
 const char* band_mode(double mhz);		// band-plan default mode, nullptr outside the table
