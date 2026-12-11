@@ -3629,7 +3629,7 @@ class Shack(QMainWindow):
 		self.bw.addItems(Rspdx.BANDWIDTHS)
 		self.bw.activated.connect(lambda i: self.rig and self.rig.set('bw', i))
 		self.bwl = QSpinBox(minimum=50, maximum=2000, singleStep=50, value=300, keyboardTracking=False, toolTip='Custom: low edge, Hz from the dial. Raise it to cut boomy bass')
-		self.bwh = QSpinBox(minimum=1000, maximum=4500, singleStep=50, value=2700, suffix=' Hz', keyboardTracking=False, toolTip='Custom: high edge, Hz from the dial. Lower it to cut hiss and splatter from next door')
+		self.bwh = QSpinBox(minimum=1000, maximum=4500, singleStep=50, value=2700, keyboardTracking=False, toolTip='Custom: high edge, Hz from the dial. Lower it to cut hiss and splatter from next door')
 		for w in (self.bwl, self.bwh):
 			w.valueChanged.connect(lambda v: self.rig and self.rig.set('bwc', (self.bwl.value(), self.bwh.value())))
 		h = QHBoxLayout(self.bwrow)
