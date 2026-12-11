@@ -117,14 +117,14 @@ class Squelch {		// the speaker's gate: opens when the channel's level (the sign
 const char *const AGC_NAMES[] = {"off", "slow", "mid", "fast"};		// agc_speed 0-3, as the state line says it
 const uint64_t IQ_MAX = 1ull << 30;		// bytes: an I/Q recording stops itself here (about 4 minutes at 500 kS/s)
 
-std::string state_json(const Control::State &s) {		// rspdx -n stdout line; same fields as the waterfall page gets, plus ovln, nb, nr, nrk, nrdb, digi, bw, wf, agc and sq
+std::string state_json(const Control::State &s) {		// rspdx -n stdout line; same fields as the waterfall page gets, plus ovln, nb, nr, nrk, nrdb, digi, bw, bwc, wf, agc and sq
 	std::string mode = s.mode;
 	for (auto &ch : mode) ch = toupper(ch);
 	char b[512];
 	snprintf(b, sizeof b, "{\"type\":\"state\",\"state\":{\"mhz\":%.6f,\"mode\":\"%s\",\"v\":%.2f,\"if\":%d,\"lna\":%d,\"ant\":\"%c\","
-		"\"notch\":%d,\"dab\":%d,\"hdr\":%d,\"ovl\":%d,\"ovln\":%llu,\"ref\":%.1f,\"zoom\":%d,\"nb\":%d,\"nr\":%d,\"nrk\":\"%s\",\"nrdb\":%d,\"digi\":%d,\"bw\":%d,\"wf\":%d,\"agc\":\"%s\",\"sq\":%d}}", s.mhz, mode.c_str(),
+		"\"notch\":%d,\"dab\":%d,\"hdr\":%d,\"ovl\":%d,\"ovln\":%llu,\"ref\":%.1f,\"zoom\":%d,\"nb\":%d,\"nr\":%d,\"nrk\":\"%s\",\"nrdb\":%d,\"digi\":%d,\"bw\":%d,\"bwc\":[%d,%d],\"wf\":%d,\"agc\":\"%s\",\"sq\":%d}}", s.mhz, mode.c_str(),
 		s.volume, s.if_reduction, s.lna, s.antenna, s.rf_notch, s.dab_notch, s.hdr, s.overload, static_cast<unsigned long long>(s.overload_count),
-		s.ref, s.zoom, nb_on ? nb_db : 0, int(nr_on), NR_NAMES[nr_kind & 1], nr_db, int(digi_on), ssb_bw_index, int(wf_on), AGC_NAMES[agc_speed & 3], sq_db);		// ovln: overloads since start, so short ones aren't missed
+		s.ref, s.zoom, nb_on ? nb_db : 0, int(nr_on), NR_NAMES[nr_kind & 1], nr_db, int(digi_on), ssb_bw_index, custom_bw_low(), custom_bw_high(), int(wf_on), AGC_NAMES[agc_speed & 3], sq_db);		// ovln: overloads since start, so short ones aren't missed
 	return b;
 }
 

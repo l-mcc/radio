@@ -81,7 +81,9 @@ private:
 	std::chrono::steady_clock::time_point last_poll_{};
 };
 
-extern int ssb_bw_index;		// SSB bandwidth preset 0-3 (bw command); low/high edges in Hz follow it
+extern int ssb_bw_index;		// SSB bandwidth preset 0-4 (bw command; 4 = custom, edges from bwc); low/high edges in Hz follow it
+int custom_bw_low();		// the custom preset's edges, Hz
+int custom_bw_high();
 extern int ssb_bw_low;
 extern int ssb_bw_high;
 void set_ssb_bw(int index);

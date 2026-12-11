@@ -14,9 +14,9 @@
 #include <initializer_list>
 
 namespace {
-const int bandwidth_low[] = {300, 300, 200, 200};		// SSB presets: narrow voice, normal voice, wide voice, digital
-const int bandwidth_high[] = {2100, 3100, 3300, 3000};
-constexpr int bandwidth_count = 4;
+int bandwidth_low[] = {300, 300, 200, 200, 300};		// SSB presets: narrow voice, normal voice, wide voice, digital, custom (bwc command)
+int bandwidth_high[] = {2100, 3100, 3300, 3000, 2700};
+constexpr int bandwidth_count = 5;
 }
 
 int ssb_bw_index = 1;		// receiver switches; were in tui.cpp
@@ -33,6 +33,9 @@ int nr_kind = 0;
 int nr_db = 10;
 const char *const NR_NAMES[2] = {"rnnoise", "specbleach"};
 int sq_db = 0;
+
+int custom_bw_low() { return bandwidth_low[4]; }
+int custom_bw_high() { return bandwidth_high[4]; }
 
 void set_ssb_bw(int index) {
 	ssb_bw_index = (index % bandwidth_count + bandwidth_count) % bandwidth_count;
@@ -400,8 +403,8 @@ bool Control::command(const std::string& line) {
 	if (op == "q" || op == "quit") return false;
 	if (op == "status") { status(); notice_ = "Settings refreshed"; return true; }
 	if (op == "help" || op == "h" || op == "?") {
-		notice_ = "f MHz | m lsb/usb/am/nbfm/wbfm | v volume | if dB | lna state | ant a/b/c | hdr 0/1 | notch 0/1 | dab 0/1 | ref dB | zoom 0-2 | bw 0-3 | wf 0/1 | digi 0/1 | iq file/0 | agc off/slow/mid/fast | nb 0/1/dB | nr 0/1 | nrk rnnoise/specbleach | nrdb 3-40 | sq off/dBFS | s [name] | q";
-		if (!ui_active_) fprintf(stderr, "Commands: f <MHz>, m <lsb|usb|am|nbfm|wbfm>, v <volume>, g <IF-reduction> <LNA>, if <dB>, lna <state>, ant <a|b|c>, hdr <0|1>, notch <0|1>, dab <0|1>, ref <dB>, zoom <0-2>, bw <0-3>, wf <0|1>, digi <0|1>, iq <file|0>, agc <off|slow|mid|fast>, nb <0|1|8-20>, nr <0|1>, nrk <rnnoise|specbleach>, nrdb <3-40>, sq <off|-130..-20>, s/save [name], status, q\n");
+		notice_ = "f MHz | m lsb/usb/am/nbfm/wbfm | v volume | if dB | lna state | ant a/b/c | hdr 0/1 | notch 0/1 | dab 0/1 | ref dB | zoom 0-2 | bw 0-4 | bwc low high | wf 0/1 | digi 0/1 | iq file/0 | agc off/slow/mid/fast | nb 0/1/dB | nr 0/1 | nrk rnnoise/specbleach | nrdb 3-40 | sq off/dBFS | s [name] | q";
+		if (!ui_active_) fprintf(stderr, "Commands: f <MHz>, m <lsb|usb|am|nbfm|wbfm>, v <volume>, g <IF-reduction> <LNA>, if <dB>, lna <state>, ant <a|b|c>, hdr <0|1>, notch <0|1>, dab <0|1>, ref <dB>, zoom <0-2>, bw <0-4>, bwc <low> <high>, wf <0|1>, digi <0|1>, iq <file|0>, agc <off|slow|mid|fast>, nb <0|1|8-20>, nr <0|1>, nrk <rnnoise|specbleach>, nrdb <3-40>, sq <off|-130..-20>, s/save [name], status, q\n");
 		return true;
 	}
 
@@ -435,12 +438,23 @@ bool Control::command(const std::string& line) {
 		return true;
 	}
 
-	if (op == "bw") {		// SSB bandwidth preset: 0 narrow voice, 1 normal voice, 2 wide voice, 3 digital
+	if (op == "bw") {		// SSB bandwidth preset: 0 narrow voice, 1 normal voice, 2 wide voice, 3 digital, 4 custom
 		int i;
-		if ((in >> i) && !(in >> extra) && i >= 0 && i <= 3) {
+		if ((in >> i) && !(in >> extra) && i >= 0 && i < bandwidth_count) {
 			set_ssb_bw(i);
 			notice_ = "Bandwidth updated";
-		} else notice_ = "Usage: bw 0-3";
+		} else notice_ = "Usage: bw 0-4";
+		return true;
+	}
+
+	if (op == "bwc") {		// bwc <low> <high>: the custom preset's edges, Hz from the dial; takes effect now if custom is the one in use
+		int lo = 0, hi = 0;
+		if ((in >> lo >> hi) && !(in >> extra) && lo >= 50 && hi <= 4500 && hi - lo >= 200) {
+			bandwidth_low[4] = lo;
+			bandwidth_high[4] = hi;
+			if (ssb_bw_index == 4) set_ssb_bw(4);
+			notice_ = "Custom bandwidth " + std::to_string(lo) + "-" + std::to_string(hi) + " Hz";
+		} else notice_ = "Usage: bwc <low> <high>, Hz: low 50 or more, high 4500 or less, at least 200 apart";
 		return true;
 	}
 

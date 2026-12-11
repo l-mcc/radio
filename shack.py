@@ -42,7 +42,7 @@ HELP = '''
 <tr><td><b>IF reduction</b></td><td>20-59 dB; more = less gain</td></tr>
 <tr><td><b>LNA reduction</b></td><td>0 = most gain; the top end depends on the band</td></tr>
 <tr><td><b>Antenna</b></td><td>A, B or C</td></tr>
-<tr><td><b>Bandwidth</b></td><td>SSB only. Narrow 300-2100 Hz, Normal 300-3100, Wide 200-3300, Digital 200-3000 (for decoders)</td></tr>
+<tr><td><b>Bandwidth</b></td><td>SSB only: the receive filter's edges, in Hz from the dial (the same as audio Hz in SSB). Narrow 300-2100 Hz, Normal 300-3100, Wide 200-3300, Digital 200-3000 (for decoders), or Custom: set Low and High yourself (50-4500 Hz, at least 200 apart). Raise Low to cut boomy bass (400-500 Hz takes most of it off, and the AGC then lifts the rest of the voice); lower High to cut hiss and a station next door. Bookmarks keep both</td></tr>
 <tr><td><b>Overload</b></td><td>red while the RSPdx reports RF overload; the count is since it started</td></tr>
 <tr><td><b>ADC</b></td><td>everything coming into the RSPdx. Red above -6 dBFS: raise IF or LNA reduction</td></tr>
 <tr><td><b>Signal</b></td><td>level inside the passband, dBFS</td></tr>
@@ -618,7 +618,7 @@ class Bookmarks:		# bookmarks.db next to shack.py: one list for every radio; a r
 class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON lines on its stdout; same face as civ.Rig
 	MODES = ['LSB', 'USB', 'AM', 'NBFM', 'WBFM']
 	AGCS = {'Fast': 'fast', 'Mid': 'mid', 'Slow': 'slow', 'Off': 'off'}		# AGC box: rspdx's agc command
-	BANDWIDTHS = ['Narrow voice  1.8 kHz', 'Normal voice  2.8 kHz', 'Wide voice  3.1 kHz', 'Digital  2.8 kHz']		# bw 0-3, SSB only
+	BANDWIDTHS = ['Narrow voice  1.8 kHz', 'Normal voice  2.8 kHz', 'Wide voice  3.1 kHz', 'Digital  2.8 kHz', 'Custom']		# bw 0-4, SSB only; Custom's edges: bwc
 	SQ = (-121, -20)		# Squelch box, dBFS; the bottom is Off (sq 0)
 	SWITCHES = {'notch': 'RF notch', 'dab': 'DAB notch', 'hdr': 'HDR', 'digi': 'Digital out', 'wf': 'Waterfall', 'nb': 'Noise blanker', 'nr': 'Noise reduction'}		# rspdx command: button
 	NRK = {'RNNoise': 'rnnoise', 'Specbleach': 'specbleach'}		# noise reduction box: rspdx's nrk command
@@ -688,6 +688,8 @@ class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON
 			self.emit('agc', st['agc'])
 		if 'sq' in st:		# nor one from before 2026-12-02
 			self.emit('sq', st['sq'])
+		if 'bwc' in st:		# nor one from before 2026-12-11 (custom bandwidth)
+			self.emit('bwc', st['bwc'])
 		if 'nrk' in st:		# nor one from before 2026-12-11
 			self.emit('nrk', st['nrk'])
 			self.emit('nrdb', st['nrdb'])
@@ -698,7 +700,7 @@ class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON
 		what a bookmark keeps for the RSPdx, and putting it back
 	-------------------------------------------------------------------'''
 
-	KEEP = ('v', 'if', 'lna', 'ant', 'notch', 'dab', 'hdr', 'bw', 'nb', 'nr', 'nrk', 'nrdb', 'ref', 'agc', 'sq')		# ref: the waterfall's reference level, dB
+	KEEP = ('v', 'if', 'lna', 'ant', 'notch', 'dab', 'hdr', 'bw', 'bwc', 'nb', 'nr', 'nrk', 'nrdb', 'ref', 'agc', 'sq')		# ref: the waterfall's reference level, dB
 
 	def settings(self):
 		return {k: self.state[k] for k in self.KEEP if k in self.state}
@@ -752,6 +754,8 @@ class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON
 			self.send(f'ant {v.lower()}')
 		elif k == 'bw':
 			self.send(f'bw {v}')
+		elif k == 'bwc':		# Custom's (low, high) edges, Hz from the dial
+			self.send(f'bwc {v[0]} {v[1]}')
 		elif k == 'agc':
 			self.send(f'agc {v}')
 		elif k in ('nrk', 'nrdb'):		# noise reduction kind (rnnoise, specbleach) and Specbleach's level, dB
@@ -3617,9 +3621,20 @@ class Shack(QMainWindow):
 		self.ant.addItems(['A', 'B', 'C'])
 		self.ant.activated.connect(lambda i: self.rig and self.rig.set('ant', self.ant.itemText(i)))
 		self.ovl = QLabel()		# RF overload: blank until the first one
+		self.bwrow = QWidget()		# preset, and Custom's two edges
 		self.bw = QComboBox()
 		self.bw.addItems(Rspdx.BANDWIDTHS)
 		self.bw.activated.connect(lambda i: self.rig and self.rig.set('bw', i))
+		self.bwl = QSpinBox(minimum=50, maximum=2000, singleStep=50, value=300, prefix='Low ', suffix=' Hz', keyboardTracking=False, toolTip='Custom: low edge, Hz from the dial. Raise it to cut boomy bass')
+		self.bwh = QSpinBox(minimum=1000, maximum=4500, singleStep=50, value=2700, prefix='High ', suffix=' Hz', keyboardTracking=False, toolTip='Custom: high edge, Hz from the dial. Lower it to cut hiss and splatter from next door')
+		for w in (self.bwl, self.bwh):
+			w.valueChanged.connect(lambda v: self.rig and self.rig.set('bwc', (self.bwl.value(), self.bwh.value())))
+		h = QHBoxLayout(self.bwrow)
+		h.setContentsMargins(0, 0, 0, 0)
+		h.addWidget(self.bw)
+		h.addWidget(self.bwl)
+		h.addWidget(self.bwh)
+		h.addStretch()
 		self.sw = {}		# rspdx command: toggle button
 		switches = QHBoxLayout()
 		self.nbdb = QSpinBox(minimum=8, maximum=20, value=12, suffix=' dB', keyboardTracking=False, toolTip='Blanker trigger level; changing it turns the blanker on')
@@ -3725,7 +3740,7 @@ class Shack(QMainWindow):
 		self.pcmkey = 'pcm'		# the Audio level box's setting: 'pcm' for xara, 'pkpcm' for packet (direwolf plays much louder)
 		self.dec.oniq = lambda f: isinstance(self.rig, Rspdx) and self.rig.send(f'iq {f or 0}')
 		self.dec.recname = lambda: f'{self.freq.hz / 1e6:.6f}-{self.mode.currentText()}'
-		self.rsp = (self.dec.row, self.dec.spec, self.dec.text, self.dec.scopeb, self.dec.recb, self.dec.iqb, self.ifr, self.lna, self.ant, self.ovl, self.bw, *(self.sw[k] for k in Rspdx.SWITCHES), self.nbdb, self.nbr, self.nrk, self.nrdb, self.save, self.adc, self.tabs)		# RSPdx controls
+		self.rsp = (self.dec.row, self.dec.spec, self.dec.text, self.dec.scopeb, self.dec.recb, self.dec.iqb, self.ifr, self.lna, self.ant, self.ovl, self.bwrow, *(self.sw[k] for k in Rspdx.SWITCHES), self.nbdb, self.nbr, self.nrk, self.nrdb, self.save, self.adc, self.tabs)		# RSPdx controls
 		self.smeter = QProgressBar(minimum=-54, maximum=60, value=-54, format='S0')		# 705: S-units; RSPdx: dBFS (open_rx)
 		self.swr = QLabel(toolTip='The radio\'s SWR meter while transmitting; the last reading stays until the next transmission')
 		self.tx = QLabel('RX')
@@ -3811,11 +3826,11 @@ class Shack(QMainWindow):
 		g = QGridLayout()
 		g.setColumnStretch(2, 1)		# empty column 2 takes the spare width: adjusters stay narrow in column 1, meters span 1-2
 		for row, (name, w) in enumerate([('Radio', self.radio), ('Frequency', self.freq), ('VFO', self.vforow), ('Mode', self.mode), ('Filter', self.filrow), ('Volume', self.vol), ('Squelch', self.sq), ('Backlight', self.lamp), ('Screensaver', self.scr), ('Preamp', self.sw['pre']), ('RF gain', self.rfg), ('AGC', self.agc), ('Preamp', self.pa), ('ATT', self.ra), ('Roofing', self.roof), ('Display', self.disp),
-				('IF reduction', self.ifr), ('LNA reduction', self.lna), ('Antenna', self.ant), ('Bandwidth', self.bw), ('Overload', self.ovl), ('ADC', self.adc), ('Signal', self.smeter), ('SWR', self.swr), ('Power', self.power), ('PTT', self.pttrow), ('TX level', self.txrow)]):
+				('IF reduction', self.ifr), ('LNA reduction', self.lna), ('Antenna', self.ant), ('Bandwidth', self.bwrow), ('Overload', self.ovl), ('ADC', self.adc), ('Signal', self.smeter), ('SWR', self.swr), ('Power', self.power), ('PTT', self.pttrow), ('TX level', self.txrow)]):
 			self.labels[w] = QLabel(name)
 			w.installEventFilter(self)		# the label greys out with its control (eventFilter)
 			g.addWidget(self.labels[w], row, 0)
-			g.addWidget(w, row, 1, 1, 2 if w in (self.freq, self.vforow, self.filrow, self.ovl, self.adc, self.smeter, self.power, self.pttrow, self.txrow) else 1)
+			g.addWidget(w, row, 1, 1, 2 if w in (self.freq, self.vforow, self.filrow, self.bwrow, self.ovl, self.adc, self.smeter, self.power, self.pttrow, self.txrow) else 1)
 		self.show_tx(False)
 		row += 1
 		g.addLayout(switches, row, 0, 1, 3)
@@ -4902,7 +4917,7 @@ class Shack(QMainWindow):
 				quiet(self.dec.pick, self.dec.pick.setCurrentText, 'Off')
 				self.dec.start('Off')		# Spectrum and Record carry on
 			if isinstance(self.rig, Rspdx):		# as in the TUI: bandwidth presets are SSB only, the blanker isn't in WBFM
-				self.bw.setEnabled(v in ('LSB', 'USB'))
+				self.bwrow.setEnabled(v in ('LSB', 'USB'))
 				self.sw['nb'].setEnabled(v != 'WBFM')
 				self.nbdb.setEnabled(v != 'WBFM')
 				self.nrk.setEnabled(v != 'WBFM')
@@ -4910,6 +4925,11 @@ class Shack(QMainWindow):
 			self.levels()
 		elif k == 'bw':
 			self.bw.setCurrentIndex(v)
+			for w in (self.bwl, self.bwh):		# Custom's edges
+				w.setEnabled(v == 4)
+		elif k == 'bwc':		# Custom's (low, high) edges, Hz
+			quiet(self.bwl, self.bwl.setValue, v[0])
+			quiet(self.bwh, self.bwh.setValue, v[1])
 		elif k == 'nrk':		# RSPdx noise reduction: rnnoise or specbleach
 			name = next((n for n, x in Rspdx.NRK.items() if x == v), 'RNNoise')
 			quiet(self.nrk, self.nrk.setCurrentText, name)
