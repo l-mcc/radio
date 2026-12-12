@@ -60,18 +60,32 @@ style = '''
 	}
 
 	QGroupBox {		/* the radio panel's groups (shack.py group()); each one's tint below, by object name */
-		border: 1px solid #b8bec6;
+		border: 1px solid #8c949e;
 		border-radius: 6px;
 		margin-top: 9px;		/* room for the title, which sits on the top edge */
 		padding-top: 4px;
 	}
-	QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; color: #4a5560; }
-	QGroupBox#rx { background: #e0e0ff; }		/* Receive: pale blue */
-	QGroupBox#rf { background: #f3efe4; }		/* RF front end: pale sand */
-	QGroupBox#noise { background: #e9f2e7; }		/* Noise: pale green */
-	QGroupBox#out { background: #f0ebf4; }		/* Outputs: pale lilac */
-	QGroupBox#tx { background: #f6e9e7; }		/* Transmit: pale rose */
-	QGroupBox#disp { background: #ececec; }		/* Display: grey */
+	QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; color: #3a4550; }
+	QGroupBox#rx { background: #d4ddf8; }		/* Receive: blue */
+	QGroupBox#rf { background: #eedfbc; }		/* RF front end: sand */
+	QGroupBox#noise { background: #cde8c6; }		/* Noise: green */
+	QGroupBox#out { background: #e3d2ef; }		/* Outputs: lilac */
+	QGroupBox#tx { background: #f4d0c9; }		/* Transmit: rose */
+	QGroupBox#disp { background: #d9d9d9; }		/* Display: grey */
+
+	QTabBar::tab {		/* Bookmarks | Gateways | Packet; styling one state means styling them all */
+		background: #dcdcdc;
+		color: #000000;
+		font-weight: bold;
+		border: 1px solid #8c949e;
+		border-bottom: none;
+		border-top-left-radius: 4px;
+		border-top-right-radius: 4px;
+		padding: 3px 12px;
+		margin-right: 2px;
+	}
+	QTabBar::tab:selected { background: #4e9a4e; color: #ffffff; }		/* the tab you're on */
+	QTabBar::tab:!selected:hover { background: #c4dcc4; }
 
 	QScrollBar:vertical { background: #e4e4e4; width: 14px; margin: 0; }		/* styling the thumb means styling the whole bar: no arrow buttons */
 	QScrollBar:horizontal { background: #e4e4e4; height: 14px; margin: 0; }

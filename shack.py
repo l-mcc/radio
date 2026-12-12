@@ -37,7 +37,7 @@ HELP = '''
 <table cellspacing="4">
 <tr><td><b>Mode</b></td><td>LSB, USB, AM, NBFM (voice FM: NOAA weather, repeaters, 2 m packet), WBFM (broadcast FM)</td></tr>
 <tr><td><b>Volume</b></td><td>0 to 1. Mute takes it to 0, click again for where it was (turning Volume up unmutes too; bookmarks keep the unmuted level). Every radio has it</td></tr>
-<tr><td><b>Squelch</b></td><td>-120 to -20 dBFS, any mode: the speaker stays quiet while Signal reads below it (opens at the setting, closes 2 dB under it 0.3 s later). Set it a few dB over what Signal reads on an empty channel. Off at the bottom. Digital out (the decoders) is never squelched. Kept in bookmarks</td></tr>
+<tr><td><b>Squelch</b></td><td>-120 to -20 dBFS, any mode: the speaker stays quiet while Signal reads below it (opens at the setting, closes 2 dB under it 0.3 s later). Set it a few dB over what Signal reads on an empty channel. Off at the bottom. Digital out (the decoders) is never squelched. Kept in bookmarks. On beside it (every radio) switches squelch off (the box to its bottom) and back to the level it had</td></tr>
 <tr><td><b>AGC</b></td><td>SSB only (AM levels itself on the carrier). Fast: back up in 100 ms; Mid: holds 0.5 s, back up in 0.5 s; Slow: holds 1 s, back up in 2 s (steadier for FT8, JS8, WSPR); Off: the gain stays where it was when you switched it off, so set the level with IF reduction. Kept in bookmarks</td></tr>
 <tr><td><b>IF reduction</b></td><td>20-59 dB; more = less gain</td></tr>
 <tr><td><b>LNA reduction</b></td><td>0 = most gain; the top end depends on the band</td></tr>
@@ -3527,6 +3527,10 @@ class Shack(QMainWindow):
 		self.radio = QComboBox()
 		self.radio.addItems(['none', 'IC-705', 'RSPdx', 'Xiegu x6200', 'FTdx10', 'TH-D75'])
 		self.radio.activated.connect(lambda i: self.pick(self.radio.itemText(i)))
+		f = self.radio.font()
+		f.setBold(True)		# the style sheet makes it bold
+		longest = max(QFontMetrics(f).horizontalAdvance(self.radio.itemText(i)) for i in range(self.radio.count()))
+		self.radio.setFixedWidth(longest + 36)		# the text and the arrow, no spare room
 		self.freq = Freq()
 		self.freq.changed.connect(lambda v: self.rig and self.rig.set('mhz', v))
 		self.mode = QComboBox()
@@ -3585,6 +3589,10 @@ class Shack(QMainWindow):
 		self.unmute, self.mute_at = 0.0, 0.0		# the volume to go back to; when Mute went on
 		self.sq = QSpinBox(minimum=0, maximum=5, keyboardTracking=False, toolTip='The radio\'s squelch for this VFO: 0 = always open, 5 = strong signals only')		# TH-D75
 		self.sq.valueChanged.connect(lambda v: self.rig and (self.rig.set('sql', round(v * 2.55)) if isinstance(self.rig, civ.Rig) else self.rig.set('sq', v)))		# CI-V: % -> 0-255
+		self.sq.valueChanged.connect(self.sq_shown)
+		self.sqb = QPushButton('On', checkable=True, toolTip='Squelch on or off. Off puts the box at its bottom (open); On puts back the level it had')
+		self.sqb.clicked.connect(self.sq_switch)
+		self.sqon = None		# the squelch level On goes back to; None: none seen on this radio yet
 		self.lamp = QComboBox(toolTip='The radio\'s display backlight')
 		self.lamp.addItems(d75.LAMPS)
 		self.lamp.activated.connect(lambda i: self.rig and self.rig.set('lamp', i))
@@ -3624,6 +3632,9 @@ class Shack(QMainWindow):
 		self.ant.addItems(['A', 'B', 'C'])
 		self.ant.activated.connect(lambda i: self.rig and self.rig.set('ant', self.ant.itemText(i)))
 		self.ovl = QLabel()		# RF overload: blank until the first one
+		f = self.ovl.font()
+		f.setBold(True)
+		self.ovl.setFixedWidth(QFontMetrics(f).horizontalAdvance('OVERLOAD (999999)') + 8)		# its text changing mustn't resize the panel
 		self.bwrow = QWidget()		# preset, and Custom's two edges
 		self.bw = QComboBox(toolTip='SSB receive filter, Hz from the dial: 1.8 kHz = 300-2100, 2.8 kHz = 300-3100, 3.1 kHz = 200-3300, Digital = 200-3000 (for decoders), Custom = the two boxes')
 		self.bw.addItems(Rspdx.BANDWIDTHS)
@@ -3818,12 +3829,15 @@ class Shack(QMainWindow):
 		self.wide = (self.freq, self.vforow, self.filrow, self.bwrow, self.ovl, self.adc, self.power, self.pttrow, self.txrow)		# controls that take the spare width too
 		g = QGridLayout()
 		g.setColumnStretch(2, 1)		# empty column 2 takes the spare width: adjusters stay narrow in column 1
-		for row, (name, w) in enumerate([('Radio', self.radio), ('Frequency', self.freq)]):
-			self.labels[w] = QLabel(name)
-			g.addWidget(self.labels[w], row, 0)
-			g.addWidget(w, row, 1, 1, 2 if w in self.wide else 1)
+		row = 0
+		g.addWidget(QLabel('Radio'), row, 0)
+		h = QHBoxLayout()		# the radio, then its frequency on the same line
+		h.addWidget(self.radio)
+		h.addSpacing(16)
+		h.addWidget(self.freq, 1)
+		g.addLayout(h, row, 1, 1, 2)
 		boxes = QGridLayout()		# the groups, two across; an empty row (every group in it hidden) takes no room
-		boxes.addWidget(self.group('Receive', 'rx', [('VFO', self.vforow), ('Mode', self.mode), ('Filter', self.filrow), ('Bandwidth', self.bwrow), ('Volume', self.vol, self.mute), ('Squelch', self.sq), ('AGC', self.agc)]), 0, 0)
+		boxes.addWidget(self.group('Receive', 'rx', [('VFO', self.vforow), ('Mode', self.mode), ('Filter', self.filrow), ('Bandwidth', self.bwrow), ('Volume', self.vol, self.mute), ('Squelch', self.sq, self.sqb), ('AGC', self.agc)]), 0, 0)
 		boxes.addWidget(self.group('RF front end', 'rf', [('Antenna', self.ant), ('IF reduction', self.ifr), ('LNA reduction', self.lna), ('Preamp', self.sw['pre']), ('Preamp', self.pa), ('ATT', self.ra), ('Roofing', self.roof), ('RF gain', self.rfg),
 			[self.sw['att'], self.sw['notch'], self.sw['dab'], self.sw['hdr']], ('ADC', self.adc), ('Overload', self.ovl)]), 0, 1)
 		boxes.addWidget(self.group('Noise', 'noise', [[self.sw['nb'], self.nbdb, self.nbr, self.lvl['nb']], [self.sw['nr'], self.nrk, self.nrdb, self.lvl['nr']]]), 1, 0)
@@ -3893,8 +3907,11 @@ class Shack(QMainWindow):
 		self.timer.start()
 		self.shut()
 		self.winsave = QTimer(singleShot=True, interval=500, timeout=self.save_size)		# once the dragging stops
-		was = self.bm.pref('window')
-		if was:
+		geo = self.bm.pref('geometry')		# where it was, its size and its monitor
+		was = self.bm.pref('window')		# before 2026-12-12: the size only
+		if geo:
+			self.restoreGeometry(bytes.fromhex(geo))		# a monitor that's gone: Qt puts it on one that's there
+		elif was:
 			self.resize(*was)
 
 	'''-------------------------------------------------------------------
@@ -4140,8 +4157,35 @@ class Shack(QMainWindow):
 		quiet(self.sq, self.sq.setValue, lo)		# until the radio says
 		self.sq.setSpecialValueText(off)		# shown at the bottom
 		self.sq.setToolTip(tip)
+		self.sqon = None		# another radio, another scale
+		self.sq_shown()
 		return
 	# sq_range
+
+	'''-------------------------------------------------------------------
+		squelch On / off: off puts the box at its bottom, On back to the level it had
+	-------------------------------------------------------------------'''
+
+	def sq_switch(self, on):
+		if on:
+			v = self.sqon
+			if v is None:		# never on since the radio opened: a fifth of the way up
+				span = self.sq.maximum() - self.sq.minimum()
+				v = self.sq.minimum() + max(1, span // 5)
+			self.sq.setValue(v)		# goes to the radio like any change
+		else:
+			self.sq.setValue(self.sq.minimum())
+		return
+	# sq_switch
+
+	def sq_shown(self, v=None):		# the button follows the box, whoever moved it (us, the radio's knob, a bookmark)
+		v = self.sq.value()
+		on = v > self.sq.minimum()
+		if on:
+			self.sqon = v
+		self.sqb.setChecked(on)
+		return
+	# sq_shown
 
 	'''-------------------------------------------------------------------
 	-------------------------------------------------------------------'''
@@ -4168,6 +4212,7 @@ class Shack(QMainWindow):
 		for box, ws in self.groups.items():		# a group with none of this radio's controls goes too
 			box.setVisible(any(w in live for w in ws))
 		self.mute.setVisible(self.vol in live)
+		self.sqb.setVisible(self.sq in live)
 		if hidden and not self.tabs.isHidden():		# the tabs come back (no radio = none): the divider where it was last left, 2:1 the first time
 			self.split.setSizes(self.bm.pref('split', [2000, 1000]))
 		return
@@ -4270,7 +4315,7 @@ class Shack(QMainWindow):
 		self.swr.setStyleSheet('')
 		self.filw.setText('')
 		quiet(self.fil, self.fil.setCurrentIndex, -1)
-		for b in (*self.sw.values(), *self.vfo.values(), self.wfb, self.mute):
+		for b in (*self.sw.values(), *self.vfo.values(), self.wfb, self.mute, self.sqb):
 			b.setChecked(False)
 		self.freeze(False)
 		self.wf.clear()
@@ -5015,6 +5060,7 @@ class Shack(QMainWindow):
 			self.vol_reported(v)
 		elif k == 'sq':		# TH-D75 0-5; RSPdx dBFS, 0 = off (the box's bottom)
 			quiet(self.sq, self.sq.setValue, v or self.sq.minimum())
+			self.sq_shown()
 		elif k == 'lamp' and 0 <= v < self.lamp.count():
 			quiet(self.lamp, self.lamp.setCurrentIndex, v)
 		elif k == 'vol':		# CI-V AF level 0-255
@@ -5026,6 +5072,7 @@ class Shack(QMainWindow):
 			quiet(self.rfg, self.rfg.setValue, round(v / 2.55))
 		elif k == 'sql' and v is not None:		# CI-V squelch 0-255
 			quiet(self.sq, self.sq.setValue, round(v / 2.55))
+			self.sq_shown()
 		elif k == 'vfo':		# IC-705: what civ last set (it can't be asked); Xiegu, FTdx10: what the radio reports
 			for x, b in self.vfo.items():
 				b.setChecked(x == v)
@@ -5469,18 +5516,28 @@ class Shack(QMainWindow):
 	'''-------------------------------------------------------------------
 	-------------------------------------------------------------------'''
 
-	def resizeEvent(self, e):		# the window's size, remembered for next time
+	def resizeEvent(self, e):		# the window's size and place, remembered for next time
 		super().resizeEvent(e)
 		if hasattr(self, 'winsave'):
 			self.winsave.start()
 		return
 
-	def save_size(self):
-		if not (self.isMaximized() or self.isFullScreen()):		# maximized: keep the size it comes back to
-			self.bm.set_pref('window', [self.width(), self.height()])
+	def moveEvent(self, e):
+		super().moveEvent(e)
+		if hasattr(self, 'winsave'):
+			self.winsave.start()
+		return
+
+	def save_size(self):		# Qt's own record: place, size, monitor, maximized (and the size it comes back to)
+		if self.isVisible():
+			geo = self.saveGeometry()
+			self.bm.set_pref('geometry', bytes(geo).hex())
+		if not self.tabs.isHidden():		# the divider, also when the window's size moved it
+			self.bm.set_pref('split', self.split.sizes())
 		return
 
 	def closeEvent(self, e):
+		self.save_size()		# before shut() hides the tabs
 		self.shut()
 		e.accept()
 		return
