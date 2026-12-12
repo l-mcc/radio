@@ -43,7 +43,7 @@ HELP = '''
 <tr><td><b>LNA reduction</b></td><td>0 = most gain; the top end depends on the band</td></tr>
 <tr><td><b>Antenna</b></td><td>A, B or C</td></tr>
 <tr><td><b>Bandwidth</b></td><td>SSB only: the receive filter's edges, in Hz from the dial (the same as audio Hz in SSB). 1.8 kHz = 300-2100 Hz, 2.8 kHz = 300-3100, 3.1 kHz = 200-3300, Digital = 200-3000 (for decoders), or Custom: set the low and high edges yourself in the two boxes (50-4500 Hz, at least 200 apart). Raise Low to cut boomy bass (400-500 Hz takes most of it off, and the AGC then lifts the rest of the voice); lower High to cut hiss and a station next door. Bookmarks keep both</td></tr>
-<tr><td><b>Overload</b></td><td>red while the RSPdx reports RF overload; the count is since it started, or since Clear</td></tr>
+<tr><td><b>Overload</b></td><td>red while the RSPdx reports RF overload; the count is since it started. Clear blanks it as if there had been none; it shows again at the next overload</td></tr>
 <tr><td><b>ADC</b></td><td>everything coming into the RSPdx. Red above -6 dBFS: raise IF or LNA reduction</td></tr>
 <tr><td><b>Signal</b></td><td>level inside the passband, dBFS</td></tr>
 </table>
@@ -4172,14 +4172,14 @@ class Shack(QMainWindow):
 	# sq_range
 
 	'''-------------------------------------------------------------------
-		Overload: red while overloaded; the count since rspdx started, or since Clear
+		Overload: red while overloaded; the count since rspdx started, or since Clear (which blanks it, as if none ever happened)
 	-------------------------------------------------------------------'''
 
 	def ovl_show(self):
 		if self.ovln < self.ovl0:		# rspdx started again: its count did too
 			self.ovl0 = 0
 		n = self.ovln - self.ovl0
-		now = self.ovlnow
+		now = self.ovlnow and n > 0		# after Clear: red again only on a new overload
 		self.ovl.setText(f"{'OVERLOAD' if now else 'clear'} ({n})" if now or n else '')
 		self.ovl.setStyleSheet('color: white; background: red; font-weight: bold' if now else '')
 		self.ovlclr.setEnabled(n > 0)
