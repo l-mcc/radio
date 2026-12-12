@@ -8,8 +8,9 @@ import serial
 log = logging.getLogger('shack.d75')		# child of shack's logger: lands in shack.log
 
 PORT = '*JVCKENWOOD_TH-D75*'		# by-id pattern: the radio's USB-C port, a plain ttyACM
-MODES = {'NBFM': '0', 'DV': '1', 'AM': '2', 'LSB': '3', 'USB': '4', 'CW': '5', 'FM-N': '6', 'DR': '7', 'WBFM': '8', 'CW-R': '9'}		# FO field 5 / MD; names as civ.py and cat.py have them
+MODES = {'NBFM': '0', 'DV': '1', 'AM': '2', 'LSB': '3', 'USB': '4', 'CW': '5', 'DR': '7', 'WBFM': '8', 'CW-R': '9'}		# FO field 5 / MD; names as civ.py and cat.py have them
 RMODES = {v: k for k, v in MODES.items()}
+RMODES['6'] = 'NBFM'		# the radio's NFM (narrow FM) shows as NBFM: one name for FM on every radio; NBFM from here sends its FM
 STEPS = [5000, 6250, 25000 / 3, 9000, 10000, 12500, 15000, 20000, 25000, 30000, 50000, 100000]		# FO field 3, one hex digit (2 = 8.33 kHz)
 FINE = [20, 100, 500, 1000]		# FO field 7, used while field 6 (fine mode) is 1
 PICK = (11, 10, 9, 8, 7, 6, 5, 4, 1, 0)		# steps tried, widest first, for a frequency that isn't on the band's own step (never 8.33 or 9 kHz)

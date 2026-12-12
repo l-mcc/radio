@@ -9,8 +9,9 @@ import civ		# ham(): the same transmit bands
 
 log = logging.getLogger('shack.cat')		# child of shack's logger: lands in shack.log
 
-MODES = {'LSB': '1', 'USB': '2', 'CW': '3', 'NBFM': '4', 'AM': '5', 'RTTY': '6', 'CW-R': '7', 'LSB-D': '8', 'RTTY-R': '9', 'NBFM-D': 'A', 'FM-N': 'B', 'USB-D': 'C', 'AM-N': 'D', 'PSK': 'E', 'FM-N-D': 'F'}		# MD0x; names as civ.py has them (CW = upper side, RTTY = Yaesu RTTY-L)
+MODES = {'LSB': '1', 'USB': '2', 'CW': '3', 'NBFM': '4', 'AM': '5', 'RTTY': '6', 'CW-R': '7', 'LSB-D': '8', 'RTTY-R': '9', 'NBFM-D': 'A', 'USB-D': 'C', 'AM-N': 'D', 'PSK': 'E'}		# MD0x; names as civ.py has them (CW = upper side, RTTY = Yaesu RTTY-L)
 RMODES = {v: k for k, v in MODES.items()}
+RMODES.update({'B': 'NBFM', 'F': 'NBFM-D'})		# the radio's FM-N (narrow FM) shows as NBFM: one name for FM on every radio; NBFM from here sends its FM
 SMETER = [(0, -54), (12, -48), (27, -42), (40, -36), (55, -30), (65, -24), (80, -18), (95, -12), (112, -6), (130, 0), (150, 10), (172, 20), (190, 30), (220, 40), (240, 50), (255, 60)]		# SM0 0-255 -> dB re S9, Hamlib's Yaesu table: check against the radio's meter
 
 PO = [(0, 0), (25, 1.6), (51, 6.5), (95, 18), (133, 32), (192, 75), (255, 120)]		# RM5 -> watts, by Larry's CN-501H into a dummy load on 40 m (2026-11-11): 6.5, 18, 32 and 75 W measured; the ends are guesses. Hamlib's FTdx10 table read 12.5 W for 6.3; a square law through its 100 W point read 42 and 88 for 32 and 75
@@ -29,7 +30,7 @@ RSCOPE = {v: k for k, v in SCOPE.items()}
 MAXW = {'030401': 'HF', '030402': '50M', '030404': 'AM'}		# EX menu items: TX GENERAL > HF / 50M / AM MAX POWER, W
 
 RIGS = {		# port: by-id pattern of the CAT port (the CP2105's Enhanced port; if01 is the Standard port, RTS/DTR keying: never opened); audio: ALSA card; top: MHz; agc: GT0 values; watts: PC range
-	'FTdx10': dict(port='*CP2105_Dual_USB_to_UART*if00-port0', audio='plughw:CARD=CODEC', baud=38400, modes=['LSB', 'USB', 'LSB-D', 'USB-D', 'AM', 'AM-N', 'CW', 'CW-R', 'RTTY', 'RTTY-R', 'NBFM', 'NBFM-D', 'FM-N', 'PSK'], top=75,
+	'FTdx10': dict(port='*CP2105_Dual_USB_to_UART*if00-port0', audio='plughw:CARD=CODEC', baud=38400, modes=['LSB', 'USB', 'LSB-D', 'USB-D', 'AM', 'AM-N', 'CW', 'CW-R', 'RTTY', 'RTTY-R', 'NBFM', 'NBFM-D', 'PSK'], top=75,
 		agc={'Off': 0, 'Fast': 1, 'Mid': 2, 'Slow': 3, 'Auto': 4}, watts=(5, 100),
 		vara=dict(drive=-15, pcm=51, pwr=None, pkpcm=33)),		# VARA transmit (shack's Modem): xara's drive dB, the card's PCM mixer step (0-64), RF power 0-255 (None = as the radio is set). RF POWER 10 W, RPORT GAIN 5: ALC 0, 6.5 W on the CN-501H (52: ALC 0.12; 2026-11-09). pkpcm: packet's (direwolf plays louder): 33 = ALC 0 at RF POWER 5 W, ~3.3 W (2026-11-16)
 }

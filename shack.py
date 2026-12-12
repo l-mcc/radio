@@ -35,7 +35,7 @@ HELP = '''
 
 <h3>RSPdx</h3>
 <table cellspacing="4">
-<tr><td><b>Mode</b></td><td>LSB, USB, AM, NBFM (voice FM: NOAA weather, repeaters, 2 m packet), WBFM (broadcast FM)</td></tr>
+<tr><td><b>Mode</b></td><td>LSB, USB, AM, NBFM (voice FM: NOAA weather, repeaters, 2 m packet), WBFM (broadcast FM). LSB-D and USB-D are LSB and USB here (a receiver has no data mode); they're there so bookmarks saved on a transceiver in a data mode work on the RSPdx too, and the RSPdx keeps showing the -D</td></tr>
 <tr><td><b>Volume</b></td><td>0 to 1. Mute takes it to 0, click again for where it was (turning Volume up unmutes too; bookmarks keep the unmuted level). Every radio has it</td></tr>
 <tr><td><b>Squelch</b></td><td>-120 to -20 dBFS, any mode: the speaker stays quiet while Signal reads below it (opens at the setting, closes 2 dB under it 0.3 s later). Set it a few dB over what Signal reads on an empty channel. Off at the bottom. Digital out (the decoders) is never squelched. Kept in bookmarks. On beside it (every radio) switches squelch off (the box to its bottom) and back to the level it had</td></tr>
 <tr><td><b>AGC</b></td><td>SSB only (AM levels itself on the carrier). Fast: back up in 100 ms; Mid: holds 0.5 s, back up in 0.5 s; Slow: holds 1 s, back up in 2 s (steadier for FT8, JS8, WSPR); Off: the gain stays where it was when you switched it off, so set the level with IF reduction. Kept in bookmarks</td></tr>
@@ -409,11 +409,30 @@ class Bookmarks:		# bookmarks.db next to shack.py: one list for every radio; a r
 				self.db.execute(f'ALTER TABLE heard ADD COLUMN {col} {kind}')
 		self.db.execute("CREATE TABLE IF NOT EXISTS marked (call TEXT PRIMARY KEY)")		# Packet tab rows shown gold (right-click > Highlight, say the stations connected to): the callsign with its SSID, every band
 		self.db.execute("CREATE TABLE IF NOT EXISTS grids (call TEXT PRIMARY KEY, grid TEXT NOT NULL)")		# where a callsign (no SSID) is: from its beacon or callook.info; '' = looked up, not found
+		for was, now in (('FM-N', 'NBFM'), ('FM-N-D', 'NBFM-D')):		# 2026-12-12: FM-N is NBFM on every radio now
+			for table in ('bookmarks', 'heard', 'last'):
+				self.db.execute(f'UPDATE OR IGNORE {table} SET mode = ? WHERE mode = ?', (now, was))		# a row that would clash with an NBFM one stays
+			self.merge_mode(was, now)
 		if new and Path(old).exists():
 			self.copy_rspdx(old)
 		self.db.commit()
 		return
 	# __init__
+
+	'''-------------------------------------------------------------------
+		a bookmark left in mode was because one in mode now has its frequency: folded into that one (its radios' settings where it has none, hits added) and gone
+	-------------------------------------------------------------------'''
+
+	def merge_mode(self, was, now):
+		rows = self.db.execute('SELECT hz, settings, hits FROM bookmarks WHERE mode = ?', (was,)).fetchall()
+		for hz, settings, hits in rows:
+			keep = self.db.execute('SELECT settings FROM bookmarks WHERE hz = ? AND mode = ?', (hz, now)).fetchone()
+			merged = json.loads(settings)
+			merged.update(json.loads(keep[0]))		# the NBFM one's own settings win
+			self.db.execute('UPDATE bookmarks SET settings = ?, hits = hits + ? WHERE hz = ? AND mode = ?', (json.dumps(merged), hits, hz, now))
+			self.db.execute('DELETE FROM bookmarks WHERE hz = ? AND mode = ?', (hz, was))
+		return
+	# merge_mode
 
 	'''-------------------------------------------------------------------
 		one-time: the table rebuilt with vfo next to mode; each row's vfo taken out of the radios' settings (the first radio that has one)
@@ -618,7 +637,7 @@ class Bookmarks:		# bookmarks.db next to shack.py: one list for every radio; a r
 ==================================================================================================================================================='''
 
 class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON lines on its stdout; same face as civ.Rig
-	MODES = ['LSB', 'USB', 'AM', 'NBFM', 'WBFM']
+	MODES = ['LSB', 'USB', 'LSB-D', 'USB-D', 'AM', 'NBFM', 'WBFM']		# -D: the same as LSB / USB here (a receiver), so the transceivers' data-mode bookmarks work on it
 	AGCS = {'Fast': 'fast', 'Mid': 'mid', 'Slow': 'slow', 'Off': 'off'}		# AGC box: rspdx's agc command
 	BANDWIDTHS = ['1.8 kHz', '2.8 kHz', '3.1 kHz', 'Digital', 'Custom']		# bw 0-4, SSB only (edges in control.cpp); Custom's edges: bwc
 	SQ = (-121, -20)		# Squelch box, dBFS; the bottom is Off (sq 0)
@@ -631,6 +650,7 @@ class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON
 
 	def __init__(self, path, emit, last=None):		# last: (hz, mode, settings) to start from, as Bookmarks.last gives it
 		self.emit, self.ok, self.tx = emit, False, 0		# ok once rspdx has sent its first state
+		self.data = bool(last) and last[1].endswith('-D')		# LSB-D / USB-D picked: rspdx runs plain LSB / USB, shown with the -D
 		self.start = last		# not self.last: that's rspdx's last stderr line
 		self.state = {}		# rspdx's last state line
 		self.last = ''		# last stderr line, for the box if rspdx dies
@@ -640,7 +660,7 @@ class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON
 		self.p.readyReadStandardError.connect(self.err)
 		self.p.finished.connect(self.ended)
 		self.p.errorOccurred.connect(lambda e: e == QProcess.ProcessError.FailedToStart and self.emit('gone', f"Couldn't run {path}.\n\n{self.p.errorString()}"))
-		self.p.start(str(path), ['-n', *((f'{last[0] / 1e6:.6f}', last[1].lower()) if last else ())])		# no frequency: rspdx starts at its default
+		self.p.start(str(path), ['-n', *((f'{last[0] / 1e6:.6f}', last[1].removesuffix('-D').lower()) if last else ())])		# no frequency: rspdx starts at its default
 		return
 	# __init__
 
@@ -684,7 +704,8 @@ class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON
 		if not st:
 			return
 		self.emit('mhz', st['mhz'])
-		for k in ('mode', 'v', 'if', 'lna', 'ant', 'bw', *self.SWITCHES):
+		self.emit('mode', self.mode())
+		for k in ('v', 'if', 'lna', 'ant', 'bw', *self.SWITCHES):
 			self.emit(k, st[k])
 		if 'agc' in st:		# an rspdx from before 2026-11-15 has none
 			self.emit('agc', st['agc'])
@@ -707,12 +728,18 @@ class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON
 	def settings(self):
 		return {k: self.state[k] for k in self.KEEP if k in self.state}
 
+	def mode(self):		# rspdx's mode as shack shows it: LSB-D / USB-D while one was picked
+		m = self.state.get('mode', '').upper()
+		if self.data and m in ('LSB', 'USB'):
+			m += '-D'
+		return m
+
 	def apply(self, mode, s):
 		for k, v in s.items():
 			if k == 'nb':		# 0 = off, else its trigger level (which turns it on)
 				self.set('nbdb', v) if v else self.set('nb', 0)
 			elif k == 'bw':
-				if v >= 0 and mode in ('LSB', 'USB'):		# SSB only
+				if v >= 0 and mode.removesuffix('-D') in ('LSB', 'USB'):		# SSB only
 					self.set('bw', v)
 			elif k in self.KEEP:
 				self.set(k, v)
@@ -747,7 +774,8 @@ class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON
 		if k == 'mhz':
 			self.send(f'f {v:.6f}')
 		elif k == 'mode':
-			self.send(f'm {v.lower()}')
+			self.data = v.endswith('-D')
+			self.send(f"m {v.removesuffix('-D').lower()}")
 		elif k == 'v':
 			self.send(f'v {v:.3f}')
 		elif k in ('if', 'lna'):
@@ -4344,7 +4372,7 @@ class Shack(QMainWindow):
 		self.vfomem, self.vfo_on = {}, None
 		if self.rig:
 			if isinstance(self.rig, Rspdx) and self.rig.ok:		# start here next time
-				self.bm.set_last('RSPdx', round(self.rig.state['mhz'] * 1e6), self.rig.state['mode'].upper(), self.settings())
+				self.bm.set_last('RSPdx', round(self.rig.state['mhz'] * 1e6), self.rig.mode(), self.settings())
 			if isinstance(self.rig, (civ.Rig, cat.Rig)) and (self.rig.tx or self.pttb.isChecked()):		# the button may be ahead of the radio's report
 				self.rig.ptt(False)
 			if isinstance(self.rig, civ.Rig) and self.wfb.isChecked():
@@ -5083,7 +5111,7 @@ class Shack(QMainWindow):
 				quiet(self.dec.pick, self.dec.pick.setCurrentText, 'Off')
 				self.dec.start('Off')		# Spectrum and Record carry on
 			if isinstance(self.rig, Rspdx):		# as in the TUI: bandwidth presets are SSB only, the blanker isn't in WBFM
-				self.bwrow.setEnabled(v in ('LSB', 'USB'))
+				self.bwrow.setEnabled(v.removesuffix('-D') in ('LSB', 'USB'))
 				self.sw['nb'].setEnabled(v != 'WBFM')
 				self.nbdb.setEnabled(v != 'WBFM')
 				self.nrk.setEnabled(v != 'WBFM')
