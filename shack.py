@@ -43,7 +43,7 @@ HELP = '''
 <tr><td><b>LNA reduction</b></td><td>0 = most gain; the top end depends on the band</td></tr>
 <tr><td><b>Antenna</b></td><td>A, B or C</td></tr>
 <tr><td><b>Bandwidth</b></td><td>SSB only: the receive filter's edges, in Hz from the dial (the same as audio Hz in SSB). 1.8 kHz = 300-2100 Hz, 2.8 kHz = 300-3100, 3.1 kHz = 200-3300, Digital = 200-3000 (for decoders), or Custom: set the low and high edges yourself in the two boxes (50-4500 Hz, at least 200 apart). Raise Low to cut boomy bass (400-500 Hz takes most of it off, and the AGC then lifts the rest of the voice); lower High to cut hiss and a station next door. Bookmarks keep both</td></tr>
-<tr><td><b>Overload</b></td><td>red while the RSPdx reports RF overload; the count is since it started</td></tr>
+<tr><td><b>Overload</b></td><td>red while the RSPdx reports RF overload; the count is since it started, or since Clear</td></tr>
 <tr><td><b>ADC</b></td><td>everything coming into the RSPdx. Red above -6 dBFS: raise IF or LNA reduction</td></tr>
 <tr><td><b>Signal</b></td><td>level inside the passband, dBFS</td></tr>
 </table>
@@ -3635,6 +3635,15 @@ class Shack(QMainWindow):
 		f = self.ovl.font()
 		f.setBold(True)
 		self.ovl.setFixedWidth(QFontMetrics(f).horizontalAdvance('OVERLOAD (999999)') + 8)		# its text changing mustn't resize the panel
+		self.ovlclr = QPushButton('Clear', enabled=False, toolTip='Start the overload count again from 0')
+		self.ovlclr.clicked.connect(self.ovl_clear)
+		self.ovlnow, self.ovln, self.ovl0 = 0, 0, 0		# rspdx's last report: overloaded now, its count; the count at the last Clear
+		self.ovlrow = QWidget()
+		h = QHBoxLayout(self.ovlrow)
+		h.setContentsMargins(0, 0, 0, 0)
+		h.addWidget(self.ovl)
+		h.addWidget(self.ovlclr)
+		h.addStretch()
 		self.bwrow = QWidget()		# preset, and Custom's two edges
 		self.bw = QComboBox(toolTip='SSB receive filter, Hz from the dial: 1.8 kHz = 300-2100, 2.8 kHz = 300-3100, 3.1 kHz = 200-3300, Digital = 200-3000 (for decoders), Custom = the two boxes')
 		self.bw.addItems(Rspdx.BANDWIDTHS)
@@ -3742,7 +3751,7 @@ class Shack(QMainWindow):
 		self.pcmkey = 'pcm'		# the Audio level box's setting: 'pcm' for xara, 'pkpcm' for packet (direwolf plays much louder)
 		self.dec.oniq = lambda f: isinstance(self.rig, Rspdx) and self.rig.send(f'iq {f or 0}')
 		self.dec.recname = lambda: f'{self.freq.hz / 1e6:.6f}-{self.mode.currentText()}'
-		self.rsp = (self.dec.row, self.dec.spec, self.dec.text, self.dec.scopeb, self.dec.recb, self.dec.iqb, self.ifr, self.lna, self.ant, self.ovl, self.bwrow, *(self.sw[k] for k in Rspdx.SWITCHES), self.nbdb, self.nbr, self.nrk, self.nrdb, self.save, self.adc, self.tabs)		# RSPdx controls
+		self.rsp = (self.dec.row, self.dec.spec, self.dec.text, self.dec.scopeb, self.dec.recb, self.dec.iqb, self.ifr, self.lna, self.ant, self.ovlrow, self.bwrow, *(self.sw[k] for k in Rspdx.SWITCHES), self.nbdb, self.nbr, self.nrk, self.nrdb, self.save, self.adc, self.tabs)		# RSPdx controls
 		self.smeter = QProgressBar(minimum=-54, maximum=60, value=-54, format='S0')		# 705: S-units; RSPdx: dBFS (open_rx)
 		self.swr = QLabel(toolTip='The radio\'s SWR meter while transmitting; the last reading stays until the next transmission')
 		self.tx = QLabel('RX')
@@ -3826,7 +3835,7 @@ class Shack(QMainWindow):
 
 		self.labels = {}		# control: its row label
 		self.groups = {}		# group box: the controls in it; it shows while any of them does (only)
-		self.wide = (self.freq, self.vforow, self.filrow, self.bwrow, self.ovl, self.adc, self.power, self.pttrow, self.txrow)		# controls that take the spare width too
+		self.wide = (self.freq, self.vforow, self.filrow, self.bwrow, self.ovlrow, self.adc, self.power, self.pttrow, self.txrow)		# controls that take the spare width too
 		g = QGridLayout()
 		g.setColumnStretch(2, 1)		# empty column 2 takes the spare width: adjusters stay narrow in column 1
 		row = 0
@@ -3839,7 +3848,7 @@ class Shack(QMainWindow):
 		boxes = QGridLayout()		# the groups, two across; an empty row (every group in it hidden) takes no room
 		boxes.addWidget(self.group('Receive', 'rx', [('VFO', self.vforow), ('Mode', self.mode), ('Filter', self.filrow), ('Bandwidth', self.bwrow), ('Volume', self.vol, self.mute), ('Squelch', self.sq, self.sqb), ('AGC', self.agc)]), 0, 0)
 		boxes.addWidget(self.group('RF front end', 'rf', [('Antenna', self.ant), ('IF reduction', self.ifr), ('LNA reduction', self.lna), ('Preamp', self.sw['pre']), ('Preamp', self.pa), ('ATT', self.ra), ('Roofing', self.roof), ('RF gain', self.rfg),
-			[self.sw['att'], self.sw['notch'], self.sw['dab'], self.sw['hdr']], ('ADC', self.adc), ('Overload', self.ovl)]), 0, 1)
+			[self.sw['att'], self.sw['notch'], self.sw['dab'], self.sw['hdr']], ('ADC', self.adc), ('Overload', self.ovlrow)]), 0, 1)
 		boxes.addWidget(self.group('Noise', 'noise', [[self.sw['nb'], self.nbdb, self.nbr, self.lvl['nb']], [self.sw['nr'], self.nrk, self.nrdb, self.lvl['nr']]]), 1, 0)
 		boxes.addWidget(self.group('Outputs', 'out', [[self.sw['digi'], self.sw['wf'], self.dec.scopeb], [self.dec.recb, self.dec.iqb]]), 1, 1)
 		boxes.addWidget(self.group('Transmit', 'tx', [('Power', self.power), ('PTT', self.pttrow), ('SWR', self.swr), ('TX level', self.txrow)]), 2, 0)
@@ -4163,6 +4172,27 @@ class Shack(QMainWindow):
 	# sq_range
 
 	'''-------------------------------------------------------------------
+		Overload: red while overloaded; the count since rspdx started, or since Clear
+	-------------------------------------------------------------------'''
+
+	def ovl_show(self):
+		if self.ovln < self.ovl0:		# rspdx started again: its count did too
+			self.ovl0 = 0
+		n = self.ovln - self.ovl0
+		now = self.ovlnow
+		self.ovl.setText(f"{'OVERLOAD' if now else 'clear'} ({n})" if now or n else '')
+		self.ovl.setStyleSheet('color: white; background: red; font-weight: bold' if now else '')
+		self.ovlclr.setEnabled(n > 0)
+		return
+	# ovl_show
+
+	def ovl_clear(self):
+		self.ovl0 = self.ovln
+		self.ovl_show()
+		return
+	# ovl_clear
+
+	'''-------------------------------------------------------------------
 		squelch On / off: off puts the box at its bottom, On back to the level it had
 	-------------------------------------------------------------------'''
 
@@ -4304,6 +4334,7 @@ class Shack(QMainWindow):
 		self.splitb.hide()
 		self.met, self.peak, self.txon = {}, {}, False
 		self.show_meters()
+		self.ovl0 = 0
 		self.on_rig('ovl', (0, 0))
 		self.bms.setRowCount(0)
 		self.adc.setValue(-60)
@@ -5108,9 +5139,8 @@ class Shack(QMainWindow):
 		elif k == 'ant':
 			self.ant.setCurrentText(v.upper())
 		elif k == 'ovl':		# (now, count since rspdx started); red while overloaded
-			now, n = v
-			self.ovl.setText(f"{'OVERLOAD' if now else 'clear'} ({n})" if now or n else '')
-			self.ovl.setStyleSheet('color: white; background: red; font-weight: bold' if now else '')
+			self.ovlnow, self.ovln = v
+			self.ovl_show()
 		elif k == 'smeter':
 			now = time.monotonic()
 			self.sigs = [x for x in self.sigs if now - x[0] < self.SIGWIN] + [(now, v)]
