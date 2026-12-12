@@ -66,7 +66,7 @@ style = '''
 		padding-top: 4px;
 	}
 	QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; color: #4a5560; }
-	QGroupBox#rx { background: #eaf0f6; }		/* Receive: pale blue */
+	QGroupBox#rx { background: #e0e0ff; }		/* Receive: pale blue */
 	QGroupBox#rf { background: #f3efe4; }		/* RF front end: pale sand */
 	QGroupBox#noise { background: #e9f2e7; }		/* Noise: pale green */
 	QGroupBox#out { background: #f0ebf4; }		/* Outputs: pale lilac */
