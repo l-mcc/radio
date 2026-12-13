@@ -6,7 +6,7 @@ from pathlib import Path
 
 import serial
 from PyQt6.QtCore import pyqtSignal, QEvent, QPointF, QProcess, QProcessEnvironment, QRect, QSize, Qt, QTimer, QUrl
-from PyQt6.QtNetwork import QAbstractSocket, QNetworkAccessManager, QNetworkReply, QNetworkRequest, QTcpSocket
+from PyQt6.QtNetwork import QAbstractSocket, QHostAddress, QNetworkAccessManager, QNetworkReply, QNetworkRequest, QTcpServer, QTcpSocket
 from PyQt6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QImage, QKeySequence, QPainter, QPalette, QPen, QPolygonF, QShortcut, QTextCursor
 from PyQt6.QtWidgets import (QApplication, QComboBox, QDialog, QDoubleSpinBox, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QFileDialog, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
 	QPlainTextEdit, QProgressBar, QPushButton, QSizePolicy, QSlider, QSpinBox, QSplitter, QStatusBar, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QVBoxLayout, QWidget)
@@ -409,9 +409,6 @@ class Bookmarks:		# bookmarks.db next to shack.py: one list for every radio; a r
 				self.db.execute(f'ALTER TABLE heard ADD COLUMN {col} {kind}')
 		self.db.execute("CREATE TABLE IF NOT EXISTS marked (call TEXT PRIMARY KEY)")		# Packet tab rows shown gold (right-click > Highlight, say the stations connected to): the callsign with its SSID, every band
 		self.db.execute("CREATE TABLE IF NOT EXISTS grids (call TEXT PRIMARY KEY, grid TEXT NOT NULL)")		# where a callsign (no SSID) is: from its beacon or callook.info; '' = looked up, not found
-		self.db.execute("CREATE TABLE IF NOT EXISTS scans (t INTEGER NOT NULL, band TEXT NOT NULL, lo INTEGER NOT NULL, hi INTEGER NOT NULL, floor REAL NOT NULL, sig INTEGER NOT NULL,"
-			" busy REAL NOT NULL, snr REAL NOT NULL, top REAL NOT NULL, ifr INTEGER NOT NULL, lna INTEGER NOT NULL)")		# rspdx's band scans: unix time, kHz in view, floor dBFS/Hz, median (snr) and strongest (top) signal over it, dB
-		self.db.execute("CREATE INDEX IF NOT EXISTS scans_band_t ON scans (band, t)")
 		for was, now in (('FM-N', 'NBFM'), ('FM-N-D', 'NBFM-D')):		# 2026-12-12: FM-N is NBFM on every radio now
 			for table in ('bookmarks', 'heard', 'last'):
 				self.db.execute(f'UPDATE OR IGNORE {table} SET mode = ? WHERE mode = ?', (now, was))		# a row that would clash with an NBFM one stays
@@ -421,17 +418,6 @@ class Bookmarks:		# bookmarks.db next to shack.py: one list for every radio; a r
 		self.db.commit()
 		return
 	# __init__
-
-	'''-------------------------------------------------------------------
-		one rspdx band scan, as its JSON line has it
-	-------------------------------------------------------------------'''
-
-	def scan(self, m):
-		self.db.execute('INSERT INTO scans VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-			(int(time.time()), m['band'], m['khz'][0], m['khz'][1], m['floor'], m['sig'], m['busy'], m['snr'], m['top'], m['if'], m['lna']))
-		self.db.commit()
-		return
-	# scan
 
 	'''-------------------------------------------------------------------
 		a bookmark left in mode was because one in mode now has its frequency: folded into that one (its radios' settings where it has none, hits added) and gone
@@ -3582,6 +3568,7 @@ class Modem:
 
 class Shack(QMainWindow):
 	got = pyqtSignal(str, object)		# rig reader thread -> GUI thread, receives signals from civ.Rig and Rspdx to self.on_rig
+	FEED = 8710		# 127.0.0.1 port: JSON lines for other programs (rspdx's band scans); nc localhost 8710
 
 	'''-------------------------------------------------------------------
 	-------------------------------------------------------------------'''
@@ -3592,6 +3579,10 @@ class Shack(QMainWindow):
 		self.a, self.rig, self.srv = a, None, None
 		self.bm = Bookmarks(HERE / 'bookmarks.db', Path(a.rspdx).parent / 'settings.db')
 		self.got.connect(self.on_rig, Qt.ConnectionType.QueuedConnection)		# always via the event loop, never inside a rig callback
+		self.feed, self.feeds, self.last_scan = QTcpServer(self), [], None		# the feed port, its clients, the scan a new client gets first
+		self.feed.newConnection.connect(self.feed_in)
+		if not self.feed.listen(QHostAddress(QHostAddress.SpecialAddress.LocalHost), self.FEED):
+			log.error(f'feed: port {self.FEED}: {self.feed.errorString()}')
 
 		self.radio = QComboBox()
 		self.radio.addItems(['none', 'IC-705', 'RSPdx', 'Xiegu x6200', 'FTdx10', 'TH-D75'])
@@ -5104,6 +5095,33 @@ class Shack(QMainWindow):
 		return super().eventFilter(w, e)
 
 	'''-------------------------------------------------------------------
+		feed port: a program connects to 127.0.0.1:FEED; it gets the last band scan at once, then each new one, a JSON line each (band null: out of the bands)
+	-------------------------------------------------------------------'''
+
+	def feed_in(self):
+		while self.feed.hasPendingConnections():
+			c = self.feed.nextPendingConnection()
+			c.disconnected.connect(lambda c=c: c in self.feeds and self.feeds.remove(c))
+			self.feeds.append(c)
+			log.info(f'feed: a client connected ({len(self.feeds)})')
+			if self.last_scan:
+				c.write((json.dumps(self.last_scan) + '\n').encode())
+		return
+	# feed_in
+
+	'''-------------------------------------------------------------------
+		one line out to every client of the feed port
+	-------------------------------------------------------------------'''
+
+	def feed_out(self, m):
+		self.last_scan = m
+		line = (json.dumps(m) + '\n').encode()
+		for c in self.feeds:
+			c.write(line)
+		return
+	# feed_out
+
+	'''-------------------------------------------------------------------
 		slot that receives signals from civ.Rig and Rspdx
 	-------------------------------------------------------------------'''
 
@@ -5223,9 +5241,9 @@ class Shack(QMainWindow):
 			self.smeter.setFormat(f'{v} of 5')
 		elif k == 'iq':
 			self.dec.iq_done(v)
-		elif k == 'scan':		# RSPdx band survey: the median signal over the floor; the rest in the tooltip; each one kept in bookmarks.db (scans)
+		elif k == 'scan':		# RSPdx band survey: the median signal over the floor; the rest in the tooltip; also out on the feed port
+			self.feed_out(v)
 			if v['band']:
-				self.bm.scan(v)
 				self.cond.setText(f"{v['band']} {v['snr']:.0f} dB")
 				self.cond.setToolTip(f"{v['band']} {v['khz'][0]}-{v['khz'][1]} kHz at {time.strftime('%H:%M')}\n"
 					f"median signal {v['snr']} dB over the floor, strongest {v['top']} dB\n{v['sig']} signals, {v['busy']}% of the band busy\n"
