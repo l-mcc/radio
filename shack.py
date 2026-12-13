@@ -409,6 +409,9 @@ class Bookmarks:		# bookmarks.db next to shack.py: one list for every radio; a r
 				self.db.execute(f'ALTER TABLE heard ADD COLUMN {col} {kind}')
 		self.db.execute("CREATE TABLE IF NOT EXISTS marked (call TEXT PRIMARY KEY)")		# Packet tab rows shown gold (right-click > Highlight, say the stations connected to): the callsign with its SSID, every band
 		self.db.execute("CREATE TABLE IF NOT EXISTS grids (call TEXT PRIMARY KEY, grid TEXT NOT NULL)")		# where a callsign (no SSID) is: from its beacon or callook.info; '' = looked up, not found
+		self.db.execute("CREATE TABLE IF NOT EXISTS scans (t INTEGER NOT NULL, band TEXT NOT NULL, lo INTEGER NOT NULL, hi INTEGER NOT NULL, floor REAL NOT NULL, sig INTEGER NOT NULL,"
+			" busy REAL NOT NULL, snr REAL NOT NULL, top REAL NOT NULL, ifr INTEGER NOT NULL, lna INTEGER NOT NULL)")		# rspdx's band scans: unix time, kHz in view, floor dBFS/Hz, median (snr) and strongest (top) signal over it, dB
+		self.db.execute("CREATE INDEX IF NOT EXISTS scans_band_t ON scans (band, t)")
 		for was, now in (('FM-N', 'NBFM'), ('FM-N-D', 'NBFM-D')):		# 2026-12-12: FM-N is NBFM on every radio now
 			for table in ('bookmarks', 'heard', 'last'):
 				self.db.execute(f'UPDATE OR IGNORE {table} SET mode = ? WHERE mode = ?', (now, was))		# a row that would clash with an NBFM one stays
@@ -418,6 +421,17 @@ class Bookmarks:		# bookmarks.db next to shack.py: one list for every radio; a r
 		self.db.commit()
 		return
 	# __init__
+
+	'''-------------------------------------------------------------------
+		one rspdx band scan, as its JSON line has it
+	-------------------------------------------------------------------'''
+
+	def scan(self, m):
+		self.db.execute('INSERT INTO scans VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+			(int(time.time()), m['band'], m['khz'][0], m['khz'][1], m['floor'], m['sig'], m['busy'], m['snr'], m['top'], m['if'], m['lna']))
+		self.db.commit()
+		return
+	# scan
 
 	'''-------------------------------------------------------------------
 		a bookmark left in mode was because one in mode now has its frequency: folded into that one (its radios' settings where it has none, hits added) and gone
@@ -690,8 +704,6 @@ class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON
 					pass
 				elif m['type'] == 'scan':		# band survey: right away on a new band, then every minute; band null: out of the bands of interest
 					self.emit('scan', m)
-					if m['band']:
-						log.info(f"scan {m['band']} {m['khz'][0]}-{m['khz'][1]} kHz: floor {m['floor']} dBFS/Hz, {m['sig']} signals ({m['busy']}% busy), median {m['snr']} dB, top {m['top']} dB; IF {m['if']} LNA {m['lna']}")
 			except (ValueError, KeyError, TypeError) as e:		# not JSON, or an rspdx older than this file (pull without ./build.sh): log it, keep going
 				log.error(f'rspdx: bad line ({e!r}): {line.strip()}')
 				self.emit('error', 'rspdx sent something unexpected (rebuild it after the last pull?), see shack.log')
@@ -5211,8 +5223,9 @@ class Shack(QMainWindow):
 			self.smeter.setFormat(f'{v} of 5')
 		elif k == 'iq':
 			self.dec.iq_done(v)
-		elif k == 'scan':		# RSPdx band survey: the median signal over the floor; the rest in the tooltip
+		elif k == 'scan':		# RSPdx band survey: the median signal over the floor; the rest in the tooltip; each one kept in bookmarks.db (scans)
 			if v['band']:
+				self.bm.scan(v)
 				self.cond.setText(f"{v['band']} {v['snr']:.0f} dB")
 				self.cond.setToolTip(f"{v['band']} {v['khz'][0]}-{v['khz'][1]} kHz at {time.strftime('%H:%M')}\n"
 					f"median signal {v['snr']} dB over the floor, strongest {v['top']} dB\n{v['sig']} signals, {v['busy']}% of the band busy\n"
