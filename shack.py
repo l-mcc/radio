@@ -688,6 +688,8 @@ class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON
 					self.emit('iq', m)
 				elif m['type'] == 'bookmarks':		# rspdx's own list, empty under shack (bookmarks.db is shack's)
 					pass
+				elif m['type'] == 'scan':		# band survey, every minute while a band of interest is in view
+					log.info(f"scan {m['band']} {m['khz'][0]}-{m['khz'][1]} kHz: floor {m['floor']} dBFS/Hz, {m['sig']} signals ({m['busy']}% busy), median {m['snr']} dB, top {m['top']} dB; IF {m['if']} LNA {m['lna']}")
 			except (ValueError, KeyError, TypeError) as e:		# not JSON, or an rspdx older than this file (pull without ./build.sh): log it, keep going
 				log.error(f'rspdx: bad line ({e!r}): {line.strip()}')
 				self.emit('error', 'rspdx sent something unexpected (rebuild it after the last pull?), see shack.log')
