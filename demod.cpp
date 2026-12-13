@@ -402,6 +402,163 @@ class Bleach : public Denoise {		// libspecbleach: spectral subtraction under a 
 		int loaded = -1;
 };		// class Bleach
 
+// ---------------------------------------------------------
+//
+// ---------------------------------------------------------
+
+class Emnr : public Denoise {		// Ephraim-Malah log-spectral-amplitude gain under Martin's minimum-statistics noise estimate (the pair WDSP's EMNR / NR2 uses); ~25 ms frames at 75% overlap, that much delay
+	public:
+		explicit Emnr(double rate) {
+			while (n < 0.0256 * rate) n *= 2;		// 256 at 10 kHz, 512 at 20 kHz: hop 6.4 ms either way
+			hop = n / 4;
+			bins = n / 2 + 1;
+			w.resize(n);
+			for (size_t i = 0; i < n; ++i) w[i] = std::sqrt(0.5f - 0.5f * std::cos(2 * pi * i / n));		// sqrt-Hann in and out: Hann at 75% overlap sums to 2
+			in.assign(n, 0.0f);
+			ola.assign(n, 0.0f);
+			buf.resize(n);
+			spec.resize(n);
+			fwd = fft_create_plan(n, reinterpret_cast<liquid_float_complex*>(buf.data()), reinterpret_cast<liquid_float_complex*>(spec.data()), LIQUID_FFT_FORWARD, 0);
+			inv = fft_create_plan(n, reinterpret_cast<liquid_float_complex*>(spec.data()), reinterpret_cast<liquid_float_complex*>(buf.data()), LIQUID_FFT_BACKWARD, 0);
+			for (auto *v : {&y2, &p, &pbar, &p2bar, &sig2, &actmin, &actsub, &pmin, &a2, &bd, &bv})
+				v->assign(bins, 0.0f);
+			lmin.assign(bins, 0);
+			store.assign(u * bins, big);
+			float t = static_cast<float>(hop / rate);		// frame step, s
+			amax = std::pow(0.96f, t / 0.010f);		// Martin's 0.96 / 0.3 are per 10 ms
+			amin = std::pow(0.3f, t / 0.010f);
+		}
+		~Emnr() override {
+			fft_destroy_plan(fwd);
+			fft_destroy_plan(inv);
+		}
+		void run(std::vector<float> &audio, int db) override {		// whole hops only, so the length varies a little
+			gmin = std::pow(10.0f, -db / 20.0f);
+			pending.insert(pending.end(), audio.begin(), audio.end());
+			size_t hops = pending.size() / hop;
+			audio.resize(hops * hop);
+			for (size_t h = 0; h < hops; ++h) {
+				std::copy(in.begin() + hop, in.end(), in.begin());
+				std::copy(pending.begin() + h * hop, pending.begin() + (h + 1) * hop, in.end() - hop);
+				frame();
+				std::copy(ola.begin(), ola.begin() + hop, audio.begin() + h * hop);
+				std::copy(ola.begin() + hop, ola.end(), ola.begin());
+				std::fill(ola.end() - hop, ola.end(), 0.0f);
+			}
+			pending.erase(pending.begin(), pending.begin() + hops * hop);
+		}
+
+	private:
+		void frame() {
+			for (size_t i = 0; i < n; ++i) buf[i] = in[i] * w[i];
+			fft_execute(fwd);
+			for (size_t k = 0; k < bins; ++k) y2[k] = std::norm(spec[k]) + 1e-12f;
+			noise();
+			for (size_t k = 0; k < bins; ++k) {
+				float gamma = std::min(y2[k] / sig2[k], 1000.0f);		// a posteriori SNR
+				float xi = dd * a2[k] / sig2[k] + (1 - dd) * std::max(gamma - 1, 0.0f);		// a priori SNR, decision-directed
+				xi = std::max(xi, ximin);
+				float v = xi * gamma / (1 + xi);
+				float g = xi / (1 + xi) * std::exp(0.5f * e1(v));		// log-spectral amplitude estimator
+				g = std::clamp(g, gmin, 1.0f);
+				a2[k] = g * g * y2[k];		// this frame's speech power, for next frame's xi
+				spec[k] *= g;
+				if (k && k < n - k) spec[n - k] *= g;		// the mirror half: keeps the output real
+			}
+			fft_execute(inv);
+			float scale = 0.5f / n;		// liquid's inverse isn't normalized; 0.5 for the overlap
+			for (size_t i = 0; i < n; ++i) ola[i] += buf[i].real() * w[i] * scale;
+		}
+		void noise() {		// Martin 2001: optimally smoothed periodogram, bias-corrected minimum over d = u*v frames, tracked in u subwindows of v
+			if (first) {
+				p = sig2 = pbar = y2;
+				for (size_t k = 0; k < bins; ++k) p2bar[k] = y2[k] * y2[k];
+				std::fill(actmin.begin(), actmin.end(), big);
+				std::fill(actsub.begin(), actsub.end(), big);
+				std::fill(pmin.begin(), pmin.end(), big);
+				first = false;
+			}
+			float sp = 0, sy = 0;
+			for (size_t k = 0; k < bins; ++k) {
+				sp += p[k];
+				sy += y2[k];
+			}
+			float r = sp / sy - 1;
+			ac = 0.7f * ac + 0.3f * std::max(1 / (1 + r * r), 0.7f);		// pulls the smoothing back when P lags the input overall
+			float qmean = 0;
+			for (size_t k = 0; k < bins; ++k) {
+				float q = p[k] / sig2[k] - 1;
+				float a = std::max(amax * ac / (1 + q * q), amin);		// less smoothing where P is far from the noise (speech)
+				p[k] = a * p[k] + (1 - a) * y2[k];
+				float b = std::min(a * a, 0.8f);
+				pbar[k] = b * pbar[k] + (1 - b) * p[k];
+				p2bar[k] = b * p2bar[k] + (1 - b) * p[k] * p[k];
+				float qinv = std::clamp((p2bar[k] - pbar[k] * pbar[k]) / (2 * sig2[k] * sig2[k]), 1e-6f, 0.5f);		// 1 / equivalent degrees of freedom
+				qmean += qinv;
+				float qd = (1 / qinv - 2 * md) / (1 - md);
+				float qv = (1 / qinv - 2 * mv) / (1 - mv);
+				bd[k] = 1 + (d - 1) * 2 / qd;		// bias of a minimum over d frames
+				bv[k] = 1 + (v - 1) * 2 / qv;		// and over one subwindow
+			}
+			qmean /= bins;
+			float bc = 1 + 2.12f * std::sqrt(qmean);
+			float slope = qmean < 0.03f ? 8.0f : qmean < 0.05f ? 4.0f : qmean < 0.06f ? 2.0f : 1.2f;		// how far the noise may rise in one subwindow
+			++subwc;
+			for (size_t k = 0; k < bins; ++k) {
+				float pb = p[k] * bc;
+				bool kmod = pb * bd[k] < actmin[k];
+				if (kmod) {
+					actmin[k] = pb * bd[k];
+					actsub[k] = pb * bv[k];
+				}
+				if (subwc == v) {
+					if (kmod) lmin[k] = 0;
+					store[slot * bins + k] = actmin[k];
+					float m = big;
+					for (size_t j = 0; j < u; ++j) m = std::min(m, store[j * bins + k]);
+					pmin[k] = m;
+					if (lmin[k] && actsub[k] < slope * pmin[k] && actsub[k] > pmin[k]) {		// a rise in the noise: jump to it rather than wait a whole window
+						pmin[k] = actsub[k];
+						for (size_t j = 0; j < u; ++j) store[j * bins + k] = pmin[k];
+					}
+					lmin[k] = 0;
+					actmin[k] = actsub[k] = big;
+					sig2[k] = pmin[k];
+				} else {
+					if (subwc > 1 && kmod) lmin[k] = 1;
+					pmin[k] = std::min(actsub[k], pmin[k]);
+					sig2[k] = pmin[k];
+				}
+			}
+			if (subwc == v) {
+				subwc = 0;
+				slot = (slot + 1) % u;
+			}
+		}
+		static float e1(float x) {		// exponential integral E1, Abramowitz & Stegun 5.1.53 / 5.1.56
+			if (x < 1e-8f) x = 1e-8f;
+			if (x <= 1)
+				return -std::log(x) - 0.57721566f + x * (0.99999193f + x * (-0.24991055f + x * (0.05519968f + x * (-0.00976004f + x * 0.00107857f))));
+			if (x > 30) return 0.0f;
+			return std::exp(-x) / x * (x * x + 2.334733f * x + 0.250621f) / (x * x + 3.330657f * x + 1.681534f);
+		}
+
+		static constexpr float big = 1e30f;
+		static constexpr size_t u = 8, v = 20, d = u * v;		// 160 frames = about 1 s of minimum search
+		static constexpr float md = 0.91f, mv = 0.705f;		// Martin's M(D) at d = 160 and v = 20
+		static constexpr float dd = 0.98f;		// decision-directed weight
+		static constexpr float ximin = 0.003f;		// -25 dB: the a priori SNR floor, keeps musical noise down
+		size_t n = 64, hop, bins;
+		std::vector<float> w, in, ola, pending;
+		std::vector<std::complex<float>> buf, spec;
+		fftplan fwd, inv;
+		std::vector<float> y2, p, pbar, p2bar, sig2, actmin, actsub, pmin, a2, store, bd, bv;
+		std::vector<char> lmin;
+		float amax, amin, ac = 1, gmin = 0.3f;
+		size_t subwc = 0, slot = 0;
+		bool first = true;
+};		// class Emnr
+
 Demod::~Demod() = default;		// here, where Denoise is complete
 
 void Demod::finish(std::vector<float> &audio, float vol, bool limit, bool denoise) {
@@ -413,6 +570,7 @@ void Demod::finish(std::vector<float> &audio, float vol, bool limit, bool denois
 		den.reset();
 		if (kind == 0) den = std::make_unique<Rnn>(audio_rate);
 		if (kind == 1) den = std::make_unique<Bleach>(audio_rate);
+		if (kind == 2) den = std::make_unique<Emnr>(audio_rate);
 		den_kind = kind;
 	}
 	if (den) den->run(audio, nr_db);

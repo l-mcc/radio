@@ -55,7 +55,7 @@ HELP = '''
 <tr><td><b>Digital out</b></td><td>48 kHz 16-bit mono audio as UDP to 127.0.0.1:7355, for decode.py, xara-monitor, direwolf</td></tr>
 <tr><td><b>Waterfall</b></td><td>web page at http://localhost:8700/ (opens a browser if none connects)</td></tr>
 <tr><td><b>Noise blanker</b></td><td>SSB and AM. The dB box is the trigger level: lower catches more, and changing it turns the blanker on. /s is pulses blanked per second: about 1/s for the electric fence; dozens on plain noise means the level is too low</td></tr>
-<tr><td><b>Noise reduction</b></td><td>takes the hiss and noise floor out from under voice; the box next to it picks which. RNNoise is a neural network trained on speech: strong, but it has no level and can eat consonants on weak or slightly off-tune SSB. Specbleach (libspecbleach) follows the noise floor and subtracts it, with no idea what speech is; the dB box is the most it takes off (10 dB is a good start; above about 16 it does little more). Neither digs very weak signals out of heavy noise, and both can chop up music and CW, so turn it off for those (it's off in WBFM). Digital out (the decoders) gets the audio before it</td></tr>
+<tr><td><b>Noise reduction</b></td><td>takes the hiss and noise floor out from under voice; the box next to it picks which. RNNoise is a neural network trained on speech: strong, but it has no level and can eat consonants on weak or slightly off-tune SSB. Specbleach (libspecbleach) follows the noise floor and subtracts it, with no idea what speech is. EMNR (the Ephraim-Malah method, NR2 in Thetis and piHPSDR) also tracks the noise floor but works out how much speech is in each slice of the spectrum before turning it down: smoother, with less warble in what's left. For Specbleach and EMNR the dB box is the most they take off (10 dB is a good start; above about 16-18 they do little more). None of them digs very weak signals out of heavy noise, and both can chop up music and CW, so turn it off for those (it's off in WBFM). Digital out (the decoders) gets the audio before it</td></tr>
 <tr><td><b>Save</b></td><td>bookmarks frequency, mode and settings (or updates the bookmark already there)</td></tr>
 </table>
 
@@ -642,7 +642,7 @@ class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON
 	BANDWIDTHS = ['1.8 kHz', '2.8 kHz', '3.1 kHz', 'Digital', 'Custom']		# bw 0-4, SSB only (edges in control.cpp); Custom's edges: bwc
 	SQ = (-121, -20)		# Squelch box, dBFS; the bottom is Off (sq 0)
 	SWITCHES = {'notch': 'RF notch', 'dab': 'DAB notch', 'hdr': 'HDR', 'digi': 'Digital out', 'wf': 'Waterfall', 'nb': 'Noise blanker', 'nr': 'Noise reduction'}		# rspdx command: button
-	NRK = {'RNNoise': 'rnnoise', 'Specbleach': 'specbleach'}		# noise reduction box: rspdx's nrk command
+	NRK = {'RNNoise': 'rnnoise', 'Specbleach': 'specbleach', 'EMNR': 'emnr'}		# noise reduction box: rspdx's nrk command
 
 	'''-------------------------------------------------------------------
 		starts the rspdx program (C++ demodulators) as a child process
@@ -788,7 +788,7 @@ class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON
 			self.send(f'bwc {v[0]} {v[1]}')
 		elif k == 'agc':
 			self.send(f'agc {v}')
-		elif k in ('nrk', 'nrdb'):		# noise reduction kind (rnnoise, specbleach) and Specbleach's level, dB
+		elif k in ('nrk', 'nrdb'):		# noise reduction kind (rnnoise, specbleach, emnr) and the level, dB (not RNNoise)
 			self.send(f'{k} {v}')
 		elif k == 'sq':
 			self.send(f'sq {v if v > self.SQ[0] else 0}')
@@ -3716,10 +3716,10 @@ class Shack(QMainWindow):
 		self.nbdb = QSpinBox(minimum=8, maximum=20, value=12, suffix=' dB', keyboardTracking=False, toolTip='Blanker trigger level; changing it turns the blanker on')
 		self.nbdb.valueChanged.connect(lambda v: self.rig and self.rig.set('nbdb', v))
 		self.nbr = QLabel(toolTip='Blanker pulses per second')
-		self.nrk = QComboBox(toolTip='Which noise reduction: RNNoise (speech-trained, no level) or Specbleach (follows the noise floor; level in the dB box)')
+		self.nrk = QComboBox(toolTip='Which noise reduction: RNNoise (speech-trained, no level), Specbleach (follows the noise floor) or EMNR (Ephraim-Malah, NR2 in Thetis). Specbleach and EMNR take their level from the dB box')
 		self.nrk.addItems(Rspdx.NRK)
 		self.nrk.activated.connect(lambda i: self.rig and self.rig.set('nrk', Rspdx.NRK[self.nrk.itemText(i)]))
-		self.nrdb = QSpinBox(minimum=3, maximum=40, value=10, suffix=' dB', keyboardTracking=False, toolTip='Specbleach: the most it takes off the noise floor. 10 dB is a good start; above about 16 it does little more')
+		self.nrdb = QSpinBox(minimum=3, maximum=40, value=10, suffix=' dB', keyboardTracking=False, toolTip='Specbleach and EMNR: the most they take off the noise floor. 10 dB is a good start; above about 16-18 they do little more')
 		self.nrdb.valueChanged.connect(lambda v: self.rig and self.rig.set('nrdb', v))
 		self.lvl = {}		# CI-V NB and NR levels, %; usable while their switch is on
 		for k, what in (('nb', 'noise blanker'), ('nr', 'noise reduction')):
@@ -5115,7 +5115,7 @@ class Shack(QMainWindow):
 				self.sw['nb'].setEnabled(v != 'WBFM')
 				self.nbdb.setEnabled(v != 'WBFM')
 				self.nrk.setEnabled(v != 'WBFM')
-				self.nrdb.setEnabled(v != 'WBFM' and self.nrk.currentText() == 'Specbleach')
+				self.nrdb.setEnabled(v != 'WBFM' and self.nrk.currentText() != 'RNNoise')
 			self.levels()
 		elif k == 'bw':
 			self.bw.setCurrentIndex(v)
@@ -5124,10 +5124,10 @@ class Shack(QMainWindow):
 		elif k == 'bwc':		# Custom's (low, high) edges, Hz
 			quiet(self.bwl, self.bwl.setValue, v[0])
 			quiet(self.bwh, self.bwh.setValue, v[1])
-		elif k == 'nrk':		# RSPdx noise reduction: rnnoise or specbleach
+		elif k == 'nrk':		# RSPdx noise reduction: rnnoise, specbleach or emnr
 			name = next((n for n, x in Rspdx.NRK.items() if x == v), 'RNNoise')
 			quiet(self.nrk, self.nrk.setCurrentText, name)
-			self.nrdb.setEnabled(self.nrk.isEnabled() and v == 'specbleach')		# RNNoise has no level
+			self.nrdb.setEnabled(self.nrk.isEnabled() and v != 'rnnoise')		# RNNoise has no level
 		elif k == 'nrdb':
 			quiet(self.nrdb, self.nrdb.setValue, v)
 		elif k == 'fil' and 1 <= v <= 3:		# CI-V filter preset, from the 04 reply

@@ -31,7 +31,7 @@ int nb_db = 12;
 bool nr_on = false;
 int nr_kind = 0;
 int nr_db = 10;
-const char *const NR_NAMES[2] = {"rnnoise", "specbleach"};
+const char *const NR_NAMES[3] = {"rnnoise", "specbleach", "emnr"};
 int sq_db = 0;
 
 int custom_bw_low() { return bandwidth_low[4]; }
@@ -403,8 +403,8 @@ bool Control::command(const std::string& line) {
 	if (op == "q" || op == "quit") return false;
 	if (op == "status") { status(); notice_ = "Settings refreshed"; return true; }
 	if (op == "help" || op == "h" || op == "?") {
-		notice_ = "f MHz | m lsb/usb/am/nbfm/wbfm | v volume | if dB | lna state | ant a/b/c | hdr 0/1 | notch 0/1 | dab 0/1 | ref dB | zoom 0-2 | bw 0-4 | bwc low high | wf 0/1 | digi 0/1 | iq file/0 | agc off/slow/mid/fast | nb 0/1/dB | nr 0/1 | nrk rnnoise/specbleach | nrdb 3-40 | sq off/dBFS | s [name] | q";
-		if (!ui_active_) fprintf(stderr, "Commands: f <MHz>, m <lsb|usb|am|nbfm|wbfm>, v <volume>, g <IF-reduction> <LNA>, if <dB>, lna <state>, ant <a|b|c>, hdr <0|1>, notch <0|1>, dab <0|1>, ref <dB>, zoom <0-2>, bw <0-4>, bwc <low> <high>, wf <0|1>, digi <0|1>, iq <file|0>, agc <off|slow|mid|fast>, nb <0|1|8-20>, nr <0|1>, nrk <rnnoise|specbleach>, nrdb <3-40>, sq <off|-130..-20>, s/save [name], status, q\n");
+		notice_ = "f MHz | m lsb/usb/am/nbfm/wbfm | v volume | if dB | lna state | ant a/b/c | hdr 0/1 | notch 0/1 | dab 0/1 | ref dB | zoom 0-2 | bw 0-4 | bwc low high | wf 0/1 | digi 0/1 | iq file/0 | agc off/slow/mid/fast | nb 0/1/dB | nr 0/1 | nrk rnnoise/specbleach/emnr | nrdb 3-40 | sq off/dBFS | s [name] | q";
+		if (!ui_active_) fprintf(stderr, "Commands: f <MHz>, m <lsb|usb|am|nbfm|wbfm>, v <volume>, g <IF-reduction> <LNA>, if <dB>, lna <state>, ant <a|b|c>, hdr <0|1>, notch <0|1>, dab <0|1>, ref <dB>, zoom <0-2>, bw <0-4>, bwc <low> <high>, wf <0|1>, digi <0|1>, iq <file|0>, agc <off|slow|mid|fast>, nb <0|1|8-20>, nr <0|1>, nrk <rnnoise|specbleach|emnr>, nrdb <3-40>, sq <off|-130..-20>, s/save [name], status, q\n");
 		return true;
 	}
 
@@ -532,22 +532,22 @@ bool Control::command(const std::string& line) {
 		return true;
 	}
 
-	if (op == "nrk") {		// nrk rnnoise|specbleach: which noise reduction
+	if (op == "nrk") {		// nrk rnnoise|specbleach|emnr: which noise reduction
 		std::string value;
 		int k = -1;
 		if ((in >> value) && !(in >> extra)) {
-			for (int i = 0; i < 2; ++i) {
+			for (int i = 0; i < 3; ++i) {
 				if (value == NR_NAMES[i]) k = i;
 			}
 		}
 		if (k >= 0) {
 			nr_kind = k;
-			notice_ = k ? "Noise reduction: libspecbleach" : "Noise reduction: RNNoise";
-		} else notice_ = "Usage: nrk rnnoise/specbleach";
+			notice_ = k == 2 ? "Noise reduction: EMNR" : k ? "Noise reduction: libspecbleach" : "Noise reduction: RNNoise";
+		} else notice_ = "Usage: nrk rnnoise/specbleach/emnr";
 		return true;
 	}
 
-	if (op == "nrdb") {		// nrdb 3-40: libspecbleach's most reduction, dB (RNNoise has no level)
+	if (op == "nrdb") {		// nrdb 3-40: libspecbleach's and EMNR's most reduction, dB (RNNoise has no level)
 		int db = 0;
 		if ((in >> db) && !(in >> extra) && db >= 3 && db <= 40) {
 			nr_db = db;
