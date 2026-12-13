@@ -3,7 +3,9 @@
 #include "audio.h"
 #include "waterfall.h"
 #include "demod.h"
+#include <liquid/liquid.h>
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <chrono>
 #include <cmath>
@@ -110,6 +112,126 @@ class Squelch {		// the speaker's gate: opens when the channel's level (the sign
 		float gain = 1;
 };		// class Squelch
 
+class Scan {		// band survey from the IQ already flowing: 5 s of averaged spectrum over the part of a band of interest inside the span; noise floor, signals above it, how strong
+	public:
+		struct Result {
+			const char *band;
+			double lo_khz, hi_khz;		// the part of the band that was in view
+			double floor;		// dBFS/Hz, 20th percentile of the bins
+			int sig;		// signals 10 dB or more over the floor (MW: channels with a carrier)
+			double busy, snr, top;		// % of bins over that line; median and strongest signal peak over the floor, dB
+		};
+		Scan() {
+			for (int i = 0; i < n; ++i) w[i] = 0.5f - 0.5f * std::cos(2 * float(M_PI) * i / n);
+			for (float v : w) w2 += v * v;
+			plan = fft_create_plan(n, reinterpret_cast<liquid_float_complex*>(buf.data()), reinterpret_cast<liquid_float_complex*>(spec.data()), LIQUID_FFT_FORWARD, 0);
+		}
+		~Scan() { fft_destroy_plan(plan); }
+		void start() { want = true; }
+		bool running() const { return want || need; }
+		bool push(const IQ &block, double rate, double lo_hz, Result &r) {		// true when a scan just finished, r filled (r.band null: no band of interest in view)
+			if (want || rate != rate0 || lo_hz != lo0) {		// a new scan, or the span moved under it: start over
+				if (!want && !need) return false;
+				want = false;
+				rate0 = rate;
+				lo0 = lo_hz;
+				if (!pick(rate, lo_hz)) {		// no band of interest in view: done, r.band null
+					need = 0;
+					r.band = nullptr;
+					return true;
+				}
+				std::fill(acc.begin(), acc.end(), 0.0);
+				frames = fill = 0;
+				need = static_cast<size_t>(5 * rate);
+			}
+			if (!need) return false;
+			for (const auto &x : block) {
+				buf[fill] = x * w[fill];
+				if (++fill == n) {
+					fft_execute(plan);
+					for (int k = 0; k < n; ++k) acc[(k + n / 2) % n] += std::norm(spec[k]);		// DC in the middle
+					++frames;
+					fill = 0;
+				}
+			}
+			need = need > block.size() ? need - block.size() : 0;
+			if (need) return false;
+			measure(rate, lo_hz, r);
+			return true;
+		}
+
+	private:
+		struct Band { const char *name; double lo, hi; };
+		static constexpr Band bands[] = {{"MW", 530e3, 1700e3}, {"80m", 3.5e6, 4.0e6}, {"40m", 7.0e6, 7.3e6}, {"20m", 14.0e6, 14.35e6}};		// bands of interest, Hz
+		bool pick(double rate, double lo_hz) {		// the band with the most of itself inside the span's flat middle (80%)
+			double best = 20e3;		// less than 20 kHz in view isn't worth a number
+			band = nullptr;
+			for (const auto &b : bands) {
+				double a = std::max(b.lo, lo_hz - 0.4 * rate), z = std::min(b.hi, lo_hz + 0.4 * rate);
+				if (z - a > best) {
+					best = z - a;
+					band = &b;
+					f0 = a;
+					f1 = z;
+				}
+			}
+			return band != nullptr;
+		}
+		void measure(double rate, double lo_hz, Result &r) {
+			double hz = rate / n, scale = 0.5 / (w2 * rate * frames);		// to dBFS/Hz: the meter's 0.5 |x|^2 spread over the bins
+			auto bin = [&](double f) { return static_cast<int>(std::lround((f - lo_hz) / hz)) + n / 2; };
+			int k0 = bin(f0), k1 = bin(f1);
+			std::vector<float> db(n, -300.0f), sorted;
+			for (int k = k0; k <= k1; ++k) {
+				if (std::abs(k - n / 2) <= 3) continue;		// the LO's DC spur isn't a signal
+				db[k] = static_cast<float>(10 * std::log10(std::max(1e-30, acc[k] * scale)));
+				sorted.push_back(db[k]);
+			}
+			std::sort(sorted.begin(), sorted.end());
+			float floor = sorted[sorted.size() / 5], line = floor + 10;
+			std::vector<float> peaks;
+			int over = 0;
+			for (int k = k0; k <= k1; ++k) over += db[k] >= line;
+			if (std::string(band->name) == "MW") {		// carriers sit on the 10 kHz channels
+				for (double f = std::ceil(f0 / 10e3) * 10e3; f <= f1; f += 10e3) {
+					int c = bin(f);
+					float p = *std::max_element(db.begin() + std::max(0, c - 2), db.begin() + std::min(n, c + 3));
+					if (p >= line) peaks.push_back(p - floor);
+				}
+			} else {		// runs of bins over the line, gaps under 500 Hz bridged
+				int gap = static_cast<int>(500 / hz), last = -1000000;
+				for (int k = k0; k <= k1; ++k) {
+					if (db[k] < line) continue;
+					if (k - last > gap) peaks.push_back(db[k] - floor);
+					else peaks.back() = std::max(peaks.back(), db[k] - floor);
+					last = k;
+				}
+			}
+			std::vector<float> s = peaks;
+			std::sort(s.begin(), s.end());
+			r.band = band->name;
+			r.lo_khz = f0 / 1e3;
+			r.hi_khz = f1 / 1e3;
+			r.floor = floor;
+			r.sig = static_cast<int>(peaks.size());
+			r.busy = 100.0 * over / (k1 - k0 + 1);
+			r.snr = s.empty() ? 0 : s[s.size() / 2];
+			r.top = s.empty() ? 0 : s.back();
+		}
+
+		static constexpr int n = 8192;		// 61 Hz bins at 500 kS/s
+		std::array<float, n> w{};
+		std::array<std::complex<float>, n> buf{}, spec{};
+		std::array<double, n> acc{};
+		float w2 = 0;
+		fftplan plan;
+		const Band *band = nullptr;
+		double f0 = 0, f1 = 0, rate0 = 0, lo0 = 0;
+		bool want = false;
+		size_t need = 0;
+		int fill = 0, frames = 0;
+};		// class Scan
+
 // ---------------------------------------------------------
 //
 // ---------------------------------------------------------
@@ -117,14 +239,14 @@ class Squelch {		// the speaker's gate: opens when the channel's level (the sign
 const char *const AGC_NAMES[] = {"off", "slow", "mid", "fast"};		// agc_speed 0-3, as the state line says it
 const uint64_t IQ_MAX = 1ull << 30;		// bytes: an I/Q recording stops itself here (about 4 minutes at 500 kS/s)
 
-std::string state_json(const Control::State &s) {		// rspdx -n stdout line; same fields as the waterfall page gets, plus ovln, nb, nr, nrk, nrdb, digi, bw, bwc, wf, agc and sq
+std::string state_json(const Control::State &s) {		// rspdx -n stdout line; same fields as the waterfall page gets, plus ovln, nb, nr, nrk, nrdb, digi, bw, bwc, wf, agc, sq and scan
 	std::string mode = s.mode;
 	for (auto &ch : mode) ch = toupper(ch);
 	char b[512];
 	snprintf(b, sizeof b, "{\"type\":\"state\",\"state\":{\"mhz\":%.6f,\"mode\":\"%s\",\"v\":%.2f,\"if\":%d,\"lna\":%d,\"ant\":\"%c\","
-		"\"notch\":%d,\"dab\":%d,\"hdr\":%d,\"ovl\":%d,\"ovln\":%llu,\"ref\":%.1f,\"zoom\":%d,\"nb\":%d,\"nr\":%d,\"nrk\":\"%s\",\"nrdb\":%d,\"digi\":%d,\"bw\":%d,\"bwc\":[%d,%d],\"wf\":%d,\"agc\":\"%s\",\"sq\":%d}}", s.mhz, mode.c_str(),
+		"\"notch\":%d,\"dab\":%d,\"hdr\":%d,\"ovl\":%d,\"ovln\":%llu,\"ref\":%.1f,\"zoom\":%d,\"nb\":%d,\"nr\":%d,\"nrk\":\"%s\",\"nrdb\":%d,\"digi\":%d,\"bw\":%d,\"bwc\":[%d,%d],\"wf\":%d,\"agc\":\"%s\",\"sq\":%d,\"scan\":%d}}", s.mhz, mode.c_str(),
 		s.volume, s.if_reduction, s.lna, s.antenna, s.rf_notch, s.dab_notch, s.hdr, s.overload, static_cast<unsigned long long>(s.overload_count),
-		s.ref, s.zoom, nb_on ? nb_db : 0, int(nr_on), NR_NAMES[nr_kind], nr_db, int(digi_on), ssb_bw_index, custom_bw_low(), custom_bw_high(), int(wf_on), AGC_NAMES[agc_speed & 3], sq_db);		// ovln: overloads since start, so short ones aren't missed
+		s.ref, s.zoom, nb_on ? nb_db : 0, int(nr_on), NR_NAMES[nr_kind], nr_db, int(digi_on), ssb_bw_index, custom_bw_low(), custom_bw_high(), int(wf_on), AGC_NAMES[agc_speed & 3], sq_db, scan_secs);		// ovln: overloads since start, so short ones aren't missed
 	return b;
 }
 
@@ -249,6 +371,10 @@ int main(int argc, char** argv) {
 	uint64_t meter_count = 0;
 
 	Squelch sq;
+	Scan scan;		// follows scan_secs / scan_now (scan command)
+	Scan::Result sr{};
+	bool scan_asked = false;		// a scan command started this one: say so even when there's nothing to scan
+	auto last_scan = std::chrono::steady_clock::now() - std::chrono::seconds(55);		// the first one about 5 s in
 	std::unique_ptr<DigiOut> digi;		// follows digi_on (d key, :digi); not saved
 	FILE *iqf = nullptr;		// I/Q recording: follows iq_path (iq command); the blocks as they come from the API, 16-bit I, Q pairs
 	std::string iq_open;
@@ -308,6 +434,21 @@ int main(int argc, char** argv) {
 		if (queue.pop(iq)) {
 			process(iq);
 			if (wf) wf->push(iq.data(), iq.size());		// outside the DSP timing so the figure stays comparable
+			if (scan.push(iq, demod->rate(), s.rf_mhz * 1e6, sr)) {
+				if (!sr.band) {
+					const char *why = "Scan: no band of interest in view (MW, 80m, 40m, 20m)";
+					if (scan_asked && headless) printf("{\"type\":\"notice\",\"msg\":%s}\n", json_text(why).c_str());
+					else if (scan_asked) fprintf(stderr, "%s\n", why);
+				} else if (headless) {
+					printf("{\"type\":\"scan\",\"band\":\"%s\",\"khz\":[%.0f,%.0f],\"floor\":%.1f,\"sig\":%d,\"busy\":%.1f,\"snr\":%.1f,\"top\":%.1f,\"if\":%d,\"lna\":%d}\n",
+						sr.band, sr.lo_khz, sr.hi_khz, sr.floor, sr.sig, sr.busy, sr.snr, sr.top, s.if_reduction, s.lna);
+					fflush(stdout);
+				} else {
+					fprintf(stderr, "Scan %s %.0f-%.0f kHz: floor %.1f dBFS/Hz, %d signals (%.0f%% busy), median %.1f dB, top %.1f dB over it; IF %d dB, LNA %d\n",
+						sr.band, sr.lo_khz, sr.hi_khz, sr.floor, sr.sig, sr.busy, sr.snr, sr.top, s.if_reduction, s.lna);
+				}
+				scan_asked = false;
+			}
 			if (iqf) {
 				iq16.resize(2 * iq.size());
 				for (size_t i = 0; i < iq.size(); i++) {		// back to the API's own 16-bit samples
@@ -323,6 +464,12 @@ int main(int argc, char** argv) {
 		}
 
 		auto now = std::chrono::steady_clock::now();
+		if (scan_now || (scan_secs && !scan.running() && now - last_scan >= std::chrono::seconds(scan_secs))) {
+			scan_asked = scan_now;
+			scan_now = false;
+			scan.start();
+			last_scan = now;
+		}
 		if (digi_on != bool(digi)) digi = digi_on ? std::make_unique<DigiOut>(demod->audio_rate) : nullptr;
 		if (iq_path != iq_open) {		// iq command: start, stop, or another file
 			std::string want = iq_path;

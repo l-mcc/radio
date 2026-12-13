@@ -32,6 +32,8 @@ bool nr_on = false;
 int nr_kind = 0;
 int nr_db = 10;
 const char *const NR_NAMES[3] = {"rnnoise", "specbleach", "emnr"};
+int scan_secs = 60;
+bool scan_now = false;
 int sq_db = 0;
 
 int custom_bw_low() { return bandwidth_low[4]; }
@@ -403,8 +405,8 @@ bool Control::command(const std::string& line) {
 	if (op == "q" || op == "quit") return false;
 	if (op == "status") { status(); notice_ = "Settings refreshed"; return true; }
 	if (op == "help" || op == "h" || op == "?") {
-		notice_ = "f MHz | m lsb/usb/am/nbfm/wbfm | v volume | if dB | lna state | ant a/b/c | hdr 0/1 | notch 0/1 | dab 0/1 | ref dB | zoom 0-2 | bw 0-4 | bwc low high | wf 0/1 | digi 0/1 | iq file/0 | agc off/slow/mid/fast | nb 0/1/dB | nr 0/1 | nrk rnnoise/specbleach/emnr | nrdb 3-40 | sq off/dBFS | s [name] | q";
-		if (!ui_active_) fprintf(stderr, "Commands: f <MHz>, m <lsb|usb|am|nbfm|wbfm>, v <volume>, g <IF-reduction> <LNA>, if <dB>, lna <state>, ant <a|b|c>, hdr <0|1>, notch <0|1>, dab <0|1>, ref <dB>, zoom <0-2>, bw <0-4>, bwc <low> <high>, wf <0|1>, digi <0|1>, iq <file|0>, agc <off|slow|mid|fast>, nb <0|1|8-20>, nr <0|1>, nrk <rnnoise|specbleach|emnr>, nrdb <3-40>, sq <off|-130..-20>, s/save [name], status, q\n");
+		notice_ = "f MHz | m lsb/usb/am/nbfm/wbfm | v volume | if dB | lna state | ant a/b/c | hdr 0/1 | notch 0/1 | dab 0/1 | ref dB | zoom 0-2 | bw 0-4 | bwc low high | wf 0/1 | digi 0/1 | iq file/0 | agc off/slow/mid/fast | nb 0/1/dB | nr 0/1 | nrk rnnoise/specbleach/emnr | nrdb 3-40 | sq off/dBFS | scan [secs] | s [name] | q";
+		if (!ui_active_) fprintf(stderr, "Commands: f <MHz>, m <lsb|usb|am|nbfm|wbfm>, v <volume>, g <IF-reduction> <LNA>, if <dB>, lna <state>, ant <a|b|c>, hdr <0|1>, notch <0|1>, dab <0|1>, ref <dB>, zoom <0-2>, bw <0-4>, bwc <low> <high>, wf <0|1>, digi <0|1>, iq <file|0>, agc <off|slow|mid|fast>, nb <0|1|8-20>, nr <0|1>, nrk <rnnoise|specbleach|emnr>, nrdb <3-40>, sq <off|-130..-20>, scan [0|10-3600], s/save [name], status, q\n");
 		return true;
 	}
 
@@ -544,6 +546,18 @@ bool Control::command(const std::string& line) {
 			nr_kind = k;
 			notice_ = k == 2 ? "Noise reduction: EMNR" : k ? "Noise reduction: libspecbleach" : "Noise reduction: RNNoise";
 		} else notice_ = "Usage: nrk rnnoise/specbleach/emnr";
+		return true;
+	}
+
+	if (op == "scan") {		// scan: a band survey now; scan N: every N seconds (10-3600), 0 = off
+		int secs = 0;
+		if (!(in >> secs)) {
+			scan_now = true;
+			notice_ = "Scanning";
+		} else if (!(in >> extra) && (secs == 0 || (secs >= 10 && secs <= 3600))) {
+			scan_secs = secs;
+			notice_ = secs ? "Scan every " + std::to_string(secs) + " s" : "Scan off";
+		} else notice_ = "Usage: scan, or scan 0 / 10-3600 (seconds)";
 		return true;
 	}
 

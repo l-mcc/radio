@@ -98,6 +98,8 @@ extern int nr_kind;		// which: 0 RNNoise, 1 libspecbleach, 2 EMNR (nrk command)
 extern int nr_db;		// libspecbleach's and EMNR's most reduction, dB (nrdb command)
 extern const char *const NR_NAMES[3];		// nrk's words, by nr_kind
 extern int sq_db;		// speaker squelch, dBFS on the signal meter; 0 = off (sq command)
+extern int scan_secs;		// band survey every this many seconds; 0 = off (scan command)
+extern bool scan_now;		// one survey wanted now (scan command)
 
 const char* band_mode(double mhz);		// band-plan default mode, nullptr outside the table
 const char* band_name(double mhz);		// "40m", "31m SW", ...; "" outside the table
