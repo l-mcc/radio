@@ -128,6 +128,11 @@ class Scan {		// band survey from the IQ already flowing: 5 s of averaged spectr
 		}
 		~Scan() { fft_destroy_plan(plan); }
 		void start() { want = true; }
+		static const char *in_view(double rate, double lo_hz) {		// the band of interest a scan would cover now, or null
+			double a, z;
+			const Band *b = find(rate, lo_hz, a, z);
+			return b ? b->name : nullptr;
+		}
 		bool running() const { return want || need; }
 		bool push(const IQ &block, double rate, double lo_hz, Result &r) {		// true when a scan just finished, r filled (r.band null: no band of interest in view)
 			if (want || rate != rate0 || lo_hz != lo0) {		// a new scan, or the span moved under it: start over
@@ -163,18 +168,22 @@ class Scan {		// band survey from the IQ already flowing: 5 s of averaged spectr
 	private:
 		struct Band { const char *name; double lo, hi; };
 		static constexpr Band bands[] = {{"MW", 530e3, 1700e3}, {"80m", 3.5e6, 4.0e6}, {"40m", 7.0e6, 7.3e6}, {"20m", 14.0e6, 14.35e6}};		// bands of interest, Hz
-		bool pick(double rate, double lo_hz) {		// the band with the most of itself inside the span's flat middle (80%)
+		static const Band *find(double rate, double lo_hz, double &a, double &z) {		// the band with the most of itself inside the span's flat middle (80%), and that part
 			double best = 20e3;		// less than 20 kHz in view isn't worth a number
-			band = nullptr;
+			const Band *in = nullptr;
 			for (const auto &b : bands) {
-				double a = std::max(b.lo, lo_hz - 0.4 * rate), z = std::min(b.hi, lo_hz + 0.4 * rate);
-				if (z - a > best) {
-					best = z - a;
-					band = &b;
-					f0 = a;
-					f1 = z;
+				double a1 = std::max(b.lo, lo_hz - 0.4 * rate), z1 = std::min(b.hi, lo_hz + 0.4 * rate);
+				if (z1 - a1 > best) {
+					best = z1 - a1;
+					in = &b;
+					a = a1;
+					z = z1;
 				}
 			}
+			return in;
+		}
+		bool pick(double rate, double lo_hz) {
+			band = find(rate, lo_hz, f0, f1);
 			return band != nullptr;
 		}
 		void measure(double rate, double lo_hz, Result &r) {
@@ -374,6 +383,7 @@ int main(int argc, char** argv) {
 	Scan scan;		// follows scan_secs / scan_now (scan command)
 	Scan::Result sr{};
 	bool scan_asked = false;		// a scan command started this one: say so even when there's nothing to scan
+	const char *scan_band = nullptr;		// the band of interest in view: a new one gets a scan right away
 	auto last_scan = std::chrono::steady_clock::now() - std::chrono::seconds(55);		// the first one about 5 s in
 	std::unique_ptr<DigiOut> digi;		// follows digi_on (d key, :digi); not saved
 	FILE *iqf = nullptr;		// I/Q recording: follows iq_path (iq command); the blocks as they come from the API, 16-bit I, Q pairs
@@ -464,7 +474,16 @@ int main(int argc, char** argv) {
 		}
 
 		auto now = std::chrono::steady_clock::now();
-		if (scan_now || (scan_secs && !scan.running() && now - last_scan >= std::chrono::seconds(scan_secs))) {
+		const char *in_view = Scan::in_view(demod->rate(), s.rf_mhz * 1e6);
+		bool new_band = in_view != scan_band;
+		if (new_band) {
+			scan_band = in_view;
+			if (!in_view && headless) {		// out of the bands of interest: shack blanks its number
+				printf("{\"type\":\"scan\",\"band\":null}\n");
+				fflush(stdout);
+			}
+		}
+		if (scan_now || (scan_secs && in_view && new_band) || (scan_secs && !scan.running() && now - last_scan >= std::chrono::seconds(scan_secs))) {
 			scan_asked = scan_now;
 			scan_now = false;
 			scan.start();

@@ -688,8 +688,10 @@ class Rspdx:		# rspdx -n (RSPdx) as a child process: commands on its stdin, JSON
 					self.emit('iq', m)
 				elif m['type'] == 'bookmarks':		# rspdx's own list, empty under shack (bookmarks.db is shack's)
 					pass
-				elif m['type'] == 'scan':		# band survey, every minute while a band of interest is in view
-					log.info(f"scan {m['band']} {m['khz'][0]}-{m['khz'][1]} kHz: floor {m['floor']} dBFS/Hz, {m['sig']} signals ({m['busy']}% busy), median {m['snr']} dB, top {m['top']} dB; IF {m['if']} LNA {m['lna']}")
+				elif m['type'] == 'scan':		# band survey: right away on a new band, then every minute; band null: out of the bands of interest
+					self.emit('scan', m)
+					if m['band']:
+						log.info(f"scan {m['band']} {m['khz'][0]}-{m['khz'][1]} kHz: floor {m['floor']} dBFS/Hz, {m['sig']} signals ({m['busy']}% busy), median {m['snr']} dB, top {m['top']} dB; IF {m['if']} LNA {m['lna']}")
 			except (ValueError, KeyError, TypeError) as e:		# not JSON, or an rspdx older than this file (pull without ./build.sh): log it, keep going
 				log.error(f'rspdx: bad line ({e!r}): {line.strip()}')
 				self.emit('error', 'rspdx sent something unexpected (rebuild it after the last pull?), see shack.log')
@@ -3806,7 +3808,8 @@ class Shack(QMainWindow):
 		self.pcmkey = 'pcm'		# the Audio level box's setting: 'pcm' for xara, 'pkpcm' for packet (direwolf plays much louder)
 		self.dec.oniq = lambda f: isinstance(self.rig, Rspdx) and self.rig.send(f'iq {f or 0}')
 		self.dec.recname = lambda: f'{self.freq.hz / 1e6:.6f}-{self.mode.currentText()}'
-		self.rsp = (self.dec.row, self.dec.spec, self.dec.text, self.dec.scopeb, self.dec.recb, self.dec.iqb, self.ifr, self.lna, self.ant, self.ovlrow, self.bwrow, *(self.sw[k] for k in Rspdx.SWITCHES), self.nbdb, self.nbr, self.nrk, self.nrdb, self.save, self.adc, self.tabs)		# RSPdx controls
+		self.cond = QLabel(toolTip='Band conditions (RSPdx): the median signal over the noise floor on the band in view, from a scan every minute')		# rspdx's scan; blank outside MW, 80, 40, 20 m
+		self.rsp = (self.cond, self.dec.row, self.dec.spec, self.dec.text, self.dec.scopeb, self.dec.recb, self.dec.iqb, self.ifr, self.lna, self.ant, self.ovlrow, self.bwrow, *(self.sw[k] for k in Rspdx.SWITCHES), self.nbdb, self.nbr, self.nrk, self.nrdb, self.save, self.adc, self.tabs)		# RSPdx controls
 		self.smeter = QProgressBar(minimum=-54, maximum=60, value=-54, format='S0')		# 705: S-units; RSPdx: dBFS (open_rx)
 		self.swr = QLabel(toolTip='The radio\'s SWR meter while transmitting; the last reading stays until the next transmission')
 		self.tx = QLabel('RX')
@@ -3899,6 +3902,8 @@ class Shack(QMainWindow):
 		h.addWidget(self.radio)
 		h.addSpacing(16)
 		h.addWidget(self.freq, 1)
+		h.addSpacing(16)
+		h.addWidget(self.cond)
 		g.addLayout(h, row, 1, 1, 2)
 		boxes = QGridLayout()		# the groups, two across; an empty row (every group in it hidden) takes no room
 		boxes.addWidget(self.group('Receive', 'rx', [('VFO', self.vforow), ('Mode', self.mode), ('Filter', self.filrow), ('Bandwidth', self.bwrow), ('Volume', self.vol, self.mute), ('Squelch', self.sq, self.sqb), ('AGC', self.agc)]), 0, 0)
@@ -5206,6 +5211,15 @@ class Shack(QMainWindow):
 			self.smeter.setFormat(f'{v} of 5')
 		elif k == 'iq':
 			self.dec.iq_done(v)
+		elif k == 'scan':		# RSPdx band survey: the median signal over the floor; the rest in the tooltip
+			if v['band']:
+				self.cond.setText(f"{v['band']} {v['snr']:.0f} dB")
+				self.cond.setToolTip(f"{v['band']} {v['khz'][0]}-{v['khz'][1]} kHz at {time.strftime('%H:%M')}\n"
+					f"median signal {v['snr']} dB over the floor, strongest {v['top']} dB\n{v['sig']} signals, {v['busy']}% of the band busy\n"
+					f"floor {v['floor']} dBFS/Hz (IF {v['if']}, LNA {v['lna']})")
+			else:
+				self.cond.setText('')
+				self.cond.setToolTip('Band conditions (RSPdx): a number shows on MW, 80, 40 and 20 m')
 		elif k == 'meter':		# RSPdx: ADC dBFS, signal dBFS, blanker pulses/s
 			adc, sig, nbr = v
 			self.adc.setValue(round(max(-60, min(0, adc))))
