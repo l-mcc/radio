@@ -77,14 +77,15 @@ class Feed:		# shack's feed port, read in a thread: the scans kept, each with it
 # class Feed
 
 
-class Plot:		# three stacked panels on one local-time axis: median (strongest faint behind it), signal count, noise floor
+class Plot:		# one panel on local time: median signal over the floor (red, left axis, dB) and the noise floor (blue, right axis, dBFS/Hz)
 
 	'''-------------------------------------------------------------------
 	-------------------------------------------------------------------'''
 
 	def __init__(self, feed):
 		self.feed = feed
-		self.fig, (self.a1, self.a2, self.a3) = plt.subplots(3, 1, sharex=True, figsize=(10, 7))
+		self.fig, self.a1 = plt.subplots(figsize=(10, 5))
+		self.a2 = self.a1.twinx()		# the floor's own scale: dBFS/Hz, not dB over the floor
 		self.fig.canvas.manager.set_window_title('scanplot')
 		self.anim = FuncAnimation(self.fig, self.draw, interval=5000, cache_frame_data=False)		# kept, or it stops
 		return
@@ -96,29 +97,27 @@ class Plot:		# three stacked panels on one local-time axis: median (strongest fa
 
 	def draw(self, frame):
 		band, rows = self.feed.get()
-		for a in (self.a1, self.a2, self.a3):
-			a.clear()
-			a.grid(True, alpha=0.3)
+		self.a1.clear()
+		self.a2.clear()
+		self.a1.grid(True, alpha=0.3)
 		if not rows:
 			self.a1.set_title('waiting for a scan from shack...')
 			return
 		t = [r[0] for r in rows]
 		snr = [r[1]['snr'] for r in rows]
-		top = [r[1]['top'] for r in rows]
-		sig = [r[1]['sig'] for r in rows]
 		floor = [r[1]['floor'] for r in rows]
 		lo, hi = rows[-1][1]['khz']
-		self.a1.plot(t, top, color='0.75', lw=1, label='strongest')
-		self.a1.plot(t, snr, color='tab:blue', lw=2, marker='.', label='median')
-		self.a1.set_ylabel('dB over floor')
-		self.a1.legend(loc='upper left')
-		self.a1.set_title(f'{band}  {lo}-{hi} kHz   now: median {snr[-1]:.0f} dB, {sig[-1]} signals, floor {floor[-1]:.1f}')
-		self.a2.plot(t, sig, color='tab:green', marker='.')
-		self.a2.set_ylabel('signals')
-		self.a3.plot(t, floor, color='tab:red', marker='.')
-		self.a3.set_ylabel('floor, dBFS/Hz')
-		self.a3.xaxis.set_major_formatter(mdates.DateFormatter('%H:%M'))		# local time
-		self.a3.set_xlabel('local time')
+		l1 = self.a1.plot(t, snr, color='tab:red', lw=2, marker='.', label='median, dB over floor')
+		l2 = self.a2.plot(t, floor, color='tab:blue', lw=1.5, marker='.', label='floor, dBFS/Hz')
+		self.a1.set_ylabel('median signal, dB over floor', color='tab:red')
+		self.a2.set_ylabel('noise floor, dBFS/Hz', color='tab:blue')
+		self.a2.yaxis.set_label_position('right')		# clear() puts the twin's label back on the left
+		self.a2.yaxis.tick_right()
+		lines = l1 + l2
+		self.a1.legend(lines, [x.get_label() for x in lines], loc='upper left')
+		self.a1.set_title(f'{band}  {lo}-{hi} kHz   now: median {snr[-1]:.0f} dB, floor {floor[-1]:.1f} dBFS/Hz')
+		self.a1.xaxis.set_major_formatter(mdates.DateFormatter('%H:%M'))		# local time
+		self.a1.set_xlabel('local time')
 		return
 	# draw
 
