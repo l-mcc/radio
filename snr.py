@@ -12,9 +12,9 @@ import utils
 log = logging.getLogger('snr')		# set up in main by utils.setup_logging
 
 '''==================================================================================
-	snr: plots rspdx's band scans as they come out of shack's feed port (127.0.0.1:8710), two windows: the median signal and the noise floor
+	snr: plots rspdx's band scans as they come out of shack's feed port (127.0.0.1:8710): the median signal above, the noise floor below
 	snr.py [band]: just that band (MW, 80m, 40m, 20m); none: whatever band is in view, starting over when it changes
-	each window has its own SMA picker: a simple moving average over that many scans (one a minute: minutes), drawn over the faded raw line
+	SMA picker on the right: a simple moving average over that many scans (one a minute: minutes) on both, drawn over the faded raw lines
 =================================================================================='''
 
 
@@ -80,21 +80,21 @@ class Feed:		# shack's feed port, read in a thread: the scans kept, each with it
 # class Feed
 
 
-class Plot:		# one value of the scans on local time, one window: the raw line, and an SMA over it if one is picked
+class Plot:		# one window, two panels on a shared local-time axis: median over the floor (red, dB) above, the floor (blue, dBFS/Hz) below; one SMA picker for both
 	SMAS = ('off', '5', '10', '15', '30', '60')		# scans (one a minute)
+	PANELS = (('snr', 'median', 'median signal, dB over floor', 'tab:red'), ('floor', 'floor', 'noise floor, dBFS/Hz', 'tab:blue'))		# scan field, name, y axis, color
 
 	'''-------------------------------------------------------------------
-		key: the scan's field; what: the window's name; unit: the y axis
 	-------------------------------------------------------------------'''
 
-	def __init__(self, feed, key, what, unit, color):
-		self.feed, self.key, self.what, self.unit, self.color = feed, key, what, unit, color
+	def __init__(self, feed):
+		self.feed = feed
 		self.n = 0		# SMA length in scans, 0 = off
-		self.fig, self.ax = plt.subplots(figsize=(10, 4.5))
-		self.fig.subplots_adjust(left=0.1, right=0.86)		# room for the picker on the right
-		self.fig.canvas.manager.set_window_title(f'snr: {what}')
-		self.fig.text(0.885, 0.72, 'SMA, scans', fontsize=9)
-		rax = self.fig.add_axes([0.875, 0.35, 0.1, 0.35])
+		self.fig, self.axs = plt.subplots(2, 1, sharex=True, figsize=(10, 8))
+		self.fig.subplots_adjust(left=0.1, right=0.86, hspace=0.25)		# room for the picker on the right
+		self.fig.canvas.manager.set_window_title('snr')
+		self.fig.text(0.885, 0.62, 'SMA, scans', fontsize=9)
+		rax = self.fig.add_axes([0.875, 0.4, 0.1, 0.21])
 		self.pick = RadioButtons(rax, self.SMAS)		# kept, or it stops answering
 		self.pick.on_clicked(self.picked)
 		self.anim = FuncAnimation(self.fig, self.draw, interval=5000, cache_frame_data=False)		# kept, or it stops
@@ -124,34 +124,37 @@ class Plot:		# one value of the scans on local time, one window: the raw line, a
 	# sma
 
 	'''-------------------------------------------------------------------
-		redraws everything from the feed's rows
+		redraws both panels from the feed's rows
 	-------------------------------------------------------------------'''
 
 	def draw(self, frame):
 		band, rows = self.feed.get()
-		ax = self.ax
-		ax.clear()
-		ax.grid(True, alpha=0.3)
+		for ax in self.axs:
+			ax.clear()
+			ax.grid(True, alpha=0.3)
 		if not rows:
-			ax.set_title('waiting for a scan from shack...')
+			self.fig.suptitle('waiting for a scan from shack...')
 			return
 		t = [r[0] for r in rows]
-		y = [r[1][self.key] for r in rows]
 		lo, hi = rows[-1][1]['khz']
-		title = f'{band}  {lo}-{hi} kHz   {self.what} now {y[-1]:.1f}'
-		smooth = self.n and len(y) >= self.n
-		ax.plot(t, y, color=self.color, lw=1 if smooth else 1.5, marker='.', alpha=0.3 if smooth else 1, label=self.what)
-		if smooth:
-			avg = self.sma(y, self.n)
-			ax.plot(t[self.n - 1:], avg, color='black', lw=2.5, label=f'SMA {self.n}')
-			title += f', SMA {self.n}: {avg[-1]:.1f}'
-		elif self.n:
-			title += f'   (SMA {self.n}: {self.n - len(y)} more scans)'
-		ax.legend(loc='upper left')
-		ax.set_title(title)
-		ax.set_ylabel(self.unit, color=self.color)
-		ax.xaxis.set_major_formatter(mdates.DateFormatter('%H:%M'))		# local time
-		ax.set_xlabel('local time')
+		smooth = self.n and len(t) >= self.n
+		head = f'{band}  {lo}-{hi} kHz'
+		if self.n and not smooth:
+			head += f'   (SMA {self.n}: {self.n - len(t)} more scans)'
+		self.fig.suptitle(head)
+		for ax, (key, what, unit, color) in zip(self.axs, self.PANELS):
+			y = [r[1][key] for r in rows]
+			title = f'{what} now {y[-1]:.1f}'
+			ax.plot(t, y, color=color, lw=1 if smooth else 1.5, marker='.', alpha=0.3 if smooth else 1, label=what)
+			if smooth:
+				avg = self.sma(y, self.n)
+				ax.plot(t[self.n - 1:], avg, color='black', lw=2.5, label=f'SMA {self.n}')
+				title += f', SMA {self.n}: {avg[-1]:.1f}'
+			ax.legend(loc='upper left')
+			ax.set_title(title, fontsize=10)
+			ax.set_ylabel(unit, color=color)
+		self.axs[1].xaxis.set_major_formatter(mdates.DateFormatter('%H:%M'))		# local time
+		self.axs[1].set_xlabel('local time')
 		return
 	# draw
 
@@ -179,8 +182,7 @@ if __name__ == '__main__':
 
 		band = sys.argv[1] if len(sys.argv) > 1 else ''
 		feed = Feed(band)
-		med = Plot(feed, 'snr', 'median', 'median signal, dB over floor', 'tab:red')
-		flo = Plot(feed, 'floor', 'floor', 'noise floor, dBFS/Hz', 'tab:blue')
+		p = Plot(feed)
 		plt.show()
 
 		# ---------------------------------------------------------------------------------------------------
