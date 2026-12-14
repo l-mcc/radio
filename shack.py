@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-import argparse, base64, email.header, json, logging, os, re, shutil, signal, socket, sqlite3, struct, subprocess, sys, tempfile, time, urllib.request, wave
+import argparse, base64, email.header, json, logging, math, os, re, shutil, signal, socket, sqlite3, struct, subprocess, sys, tempfile, time, urllib.request, wave
 from pathlib import Path
 
 import serial
@@ -56,7 +56,7 @@ HELP = '''
 <tr><td><b>Waterfall</b></td><td>web page at http://localhost:8700/ (opens a browser if none connects)</td></tr>
 <tr><td><b>Noise blanker</b></td><td>SSB and AM. The dB box is the trigger level: lower catches more, and changing it turns the blanker on. /s is pulses blanked per second: about 1/s for the electric fence; dozens on plain noise means the level is too low</td></tr>
 <tr><td><b>Noise reduction</b></td><td>takes the hiss and noise floor out from under voice; the box next to it picks which. RNNoise is a neural network trained on speech: strong, but it has no level and can eat consonants on weak or slightly off-tune SSB. Specbleach (libspecbleach) follows the noise floor and subtracts it, with no idea what speech is. EMNR (the Ephraim-Malah method, NR2 in Thetis and piHPSDR) also tracks the noise floor but works out how much speech is in each slice of the spectrum before turning it down: smoother, with less warble in what's left. For Specbleach and EMNR the dB box is the most they take off (10 dB is a good start; above about 16-18 they do little more). None of them digs very weak signals out of heavy noise, and both can chop up music and CW, so turn it off for those (it's off in WBFM). Digital out (the decoders) gets the audio before it</td></tr>
-<tr><td><b>Save</b></td><td>bookmarks frequency, mode and settings (or updates the bookmark already there)</td></tr>
+<tr><td><b>Save</b></td><td>bookmarks frequency, mode and settings (or updates the bookmark already there); a click and a dark blue flash say it was saved</td></tr>
 </table>
 
 <h3>Decoder</h3>
@@ -3569,6 +3569,7 @@ class Modem:
 class Shack(QMainWindow):
 	got = pyqtSignal(str, object)		# rig reader thread -> GUI thread, receives signals from civ.Rig and Rspdx to self.on_rig
 	FEED = 8710		# 127.0.0.1 port: JSON lines for other programs (rspdx's band scans); nc localhost 8710
+	CLICK = b''.join(struct.pack('<h', int(9000 * math.exp(-i / 60) * math.sin(2 * math.pi * 2500 * i / 48000))) for i in range(480))		# Save's click: 10 ms of a fading 2.5 kHz tone, s16le 48 kHz mono, for pacat
 
 	'''-------------------------------------------------------------------
 	-------------------------------------------------------------------'''
@@ -5606,8 +5607,24 @@ class Shack(QMainWindow):
 			self.bm.set_last(radio, hz, mode, s)
 		self.show_bms()
 		self.statusBar().showMessage(f'Saved {hz / 1e6:.6f} {mode}', 5000)
+		self.saved()
 		return
 	# bm_save
+
+	'''-------------------------------------------------------------------
+		Save's feedback: the button dark blue for a moment, and a click on the default sound device (pacat)
+	-------------------------------------------------------------------'''
+
+	def saved(self):
+		self.save.setStyleSheet('QPushButton { background-color: #1f4e9e; color: #ffffff; }')
+		QTimer.singleShot(500, lambda: self.save.setStyleSheet(''))
+		p = QProcess(self)
+		p.started.connect(lambda: (p.write(self.CLICK), p.closeWriteChannel()))
+		p.finished.connect(p.deleteLater)
+		p.errorOccurred.connect(p.deleteLater)		# no pacat: no click
+		p.start('pacat', ['--raw', '--format=s16le', '--rate=48000', '--channels=1'])
+		return
+	# saved
 
 	'''-------------------------------------------------------------------
 		what a bookmark keeps for the open radio, and putting it back. CI-V: read off the controls (they follow the radio);

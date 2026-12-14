@@ -2,16 +2,19 @@
 # -*- coding: utf-8 -*-
 
 import datetime, json, logging, socket, threading, time
+import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
 from matplotlib.animation import FuncAnimation
+from matplotlib.widgets import RadioButtons
 import utils
 
-log = logging.getLogger('scanplot')		# set up in main by utils.setup_logging
+log = logging.getLogger('snr')		# set up in main by utils.setup_logging
 
 '''==================================================================================
-	scanplot: plots rspdx's band scans as they come out of shack's feed port (127.0.0.1:8710)
-	scanplot.py [band]: just that band (MW, 80m, 40m, 20m); none: whatever band is in view, starting over when it changes
+	snr: plots rspdx's band scans as they come out of shack's feed port (127.0.0.1:8710), two windows: the median signal and the noise floor
+	snr.py [band]: just that band (MW, 80m, 40m, 20m); none: whatever band is in view, starting over when it changes
+	each window has its own SMA picker: a simple moving average over that many scans (one a minute: minutes), drawn over the faded raw line
 =================================================================================='''
 
 
@@ -77,19 +80,48 @@ class Feed:		# shack's feed port, read in a thread: the scans kept, each with it
 # class Feed
 
 
-class Plot:		# one panel on local time: median signal over the floor (red, left axis, dB) and the noise floor (blue, right axis, dBFS/Hz)
+class Plot:		# one value of the scans on local time, one window: the raw line, and an SMA over it if one is picked
+	SMAS = ('off', '5', '10', '15', '30', '60')		# scans (one a minute)
 
 	'''-------------------------------------------------------------------
+		key: the scan's field; what: the window's name; unit: the y axis
 	-------------------------------------------------------------------'''
 
-	def __init__(self, feed):
-		self.feed = feed
-		self.fig, self.a1 = plt.subplots(figsize=(10, 5))
-		self.a2 = self.a1.twinx()		# the floor's own scale: dBFS/Hz, not dB over the floor
-		self.fig.canvas.manager.set_window_title('scanplot')
+	def __init__(self, feed, key, what, unit, color):
+		self.feed, self.key, self.what, self.unit, self.color = feed, key, what, unit, color
+		self.n = 0		# SMA length in scans, 0 = off
+		self.fig, self.ax = plt.subplots(figsize=(10, 4.5))
+		self.fig.subplots_adjust(left=0.1, right=0.86)		# room for the picker on the right
+		self.fig.canvas.manager.set_window_title(f'snr: {what}')
+		self.fig.text(0.885, 0.72, 'SMA, scans', fontsize=9)
+		rax = self.fig.add_axes([0.875, 0.35, 0.1, 0.35])
+		self.pick = RadioButtons(rax, self.SMAS)		# kept, or it stops answering
+		self.pick.on_clicked(self.picked)
 		self.anim = FuncAnimation(self.fig, self.draw, interval=5000, cache_frame_data=False)		# kept, or it stops
 		return
 	# __init__
+
+	'''-------------------------------------------------------------------
+		an SMA length picked: redrawn now, not at the next tick
+	-------------------------------------------------------------------'''
+
+	def picked(self, label):
+		self.n = 0 if label == 'off' else int(label)
+		self.draw(None)
+		self.fig.canvas.draw_idle()
+		return
+	# picked
+
+	'''-------------------------------------------------------------------
+		trailing average over the last n values: one value per full window, so it starts at the n-th scan
+	-------------------------------------------------------------------'''
+
+	@staticmethod
+	def sma(y, n):
+		w = np.ones(n) / n
+		avg = np.convolve(y, w, mode='valid')
+		return avg
+	# sma
 
 	'''-------------------------------------------------------------------
 		redraws everything from the feed's rows
@@ -97,27 +129,29 @@ class Plot:		# one panel on local time: median signal over the floor (red, left 
 
 	def draw(self, frame):
 		band, rows = self.feed.get()
-		self.a1.clear()
-		self.a2.clear()
-		self.a1.grid(True, alpha=0.3)
+		ax = self.ax
+		ax.clear()
+		ax.grid(True, alpha=0.3)
 		if not rows:
-			self.a1.set_title('waiting for a scan from shack...')
+			ax.set_title('waiting for a scan from shack...')
 			return
 		t = [r[0] for r in rows]
-		snr = [r[1]['snr'] for r in rows]
-		floor = [r[1]['floor'] for r in rows]
+		y = [r[1][self.key] for r in rows]
 		lo, hi = rows[-1][1]['khz']
-		l1 = self.a1.plot(t, snr, color='tab:red', lw=2, marker='.', label='median, dB over floor')
-		l2 = self.a2.plot(t, floor, color='tab:blue', lw=1.5, marker='.', label='floor, dBFS/Hz')
-		self.a1.set_ylabel('median signal, dB over floor', color='tab:red')
-		self.a2.set_ylabel('noise floor, dBFS/Hz', color='tab:blue')
-		self.a2.yaxis.set_label_position('right')		# clear() puts the twin's label back on the left
-		self.a2.yaxis.tick_right()
-		lines = l1 + l2
-		self.a1.legend(lines, [x.get_label() for x in lines], loc='upper left')
-		self.a1.set_title(f'{band}  {lo}-{hi} kHz   now: median {snr[-1]:.0f} dB, floor {floor[-1]:.1f} dBFS/Hz')
-		self.a1.xaxis.set_major_formatter(mdates.DateFormatter('%H:%M'))		# local time
-		self.a1.set_xlabel('local time')
+		title = f'{band}  {lo}-{hi} kHz   {self.what} now {y[-1]:.1f}'
+		smooth = self.n and len(y) >= self.n
+		ax.plot(t, y, color=self.color, lw=1 if smooth else 1.5, marker='.', alpha=0.3 if smooth else 1, label=self.what)
+		if smooth:
+			avg = self.sma(y, self.n)
+			ax.plot(t[self.n - 1:], avg, color='black', lw=2.5, label=f'SMA {self.n}')
+			title += f', SMA {self.n}: {avg[-1]:.1f}'
+		elif self.n:
+			title += f'   (SMA {self.n}: {self.n - len(y)} more scans)'
+		ax.legend(loc='upper left')
+		ax.set_title(title)
+		ax.set_ylabel(self.unit, color=self.color)
+		ax.xaxis.set_major_formatter(mdates.DateFormatter('%H:%M'))		# local time
+		ax.set_xlabel('local time')
 		return
 	# draw
 
@@ -130,7 +164,7 @@ if __name__ == '__main__':
 	import re
 
 	try:
-		app = 'scanplot'
+		app = 'snr'
 		logg = utils.setup_logging(name=app, logfile=f'{app}.log', level=logging.INFO, console=True)
 		hn, cron, cwd, vscode, machine = utils.setup()
 
@@ -145,7 +179,8 @@ if __name__ == '__main__':
 
 		band = sys.argv[1] if len(sys.argv) > 1 else ''
 		feed = Feed(band)
-		p = Plot(feed)
+		med = Plot(feed, 'snr', 'median', 'median signal, dB over floor', 'tab:red')
+		flo = Plot(feed, 'floor', 'floor', 'noise floor, dBFS/Hz', 'tab:blue')
 		plt.show()
 
 		# ---------------------------------------------------------------------------------------------------
