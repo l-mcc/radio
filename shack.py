@@ -3569,7 +3569,7 @@ class Modem:
 class Shack(QMainWindow):
 	got = pyqtSignal(str, object)		# rig reader thread -> GUI thread, receives signals from civ.Rig and Rspdx to self.on_rig
 	FEED = 8710		# 127.0.0.1 port: JSON lines for other programs (rspdx's band scans); nc localhost 8710
-	CLICK = b''.join(struct.pack('<h', int(9000 * math.exp(-i / 60) * math.sin(2 * math.pi * 2500 * i / 48000))) for i in range(480))		# Save's click: 10 ms of a fading 2.5 kHz tone, s16le 48 kHz mono, for pacat
+	CLICK = b''.join(struct.pack('<h', int(30000 * math.exp(-i / 240) * math.sin(2 * math.pi * 2000 * i / 48000))) for i in range(1440))		# Save's click: 30 ms of a fading 2 kHz tone (louder: 30000 of 32767, fades over ~5 ms), s16le 48 kHz mono, for pacat
 
 	'''-------------------------------------------------------------------
 	-------------------------------------------------------------------'''
