@@ -69,6 +69,7 @@ Pick one in the **Decoder** list. The first four are built in, the others run an
 | VARA | `xara-monitor` from [xara](https://github.com/x0rro/xara) (Rust): `sudo apt install libasound2-dev libpulse-dev pkg-config cargo`, then `cargo build --release --locked` in its folder |
 | ARDOP | `ardopcf` from [pflarue/ardop](https://github.com/pflarue/ardop) (`make`; needs `libasound2-dev`), plus `sudo apt install libasound2-plugins` |
 | Packet | `direwolf` (`sudo apt install direwolf`, or build from source) |
+| DMR | `dsd-fme` from [lwvmobile/dsd-fme](https://github.com/lwvmobile/dsd-fme), after `mbelib` from [lwvmobile/mbelib](https://github.com/lwvmobile/mbelib), branch `ambe_tones` (each: `cmake -B build && cmake --build build -j`; `sudo cmake --install build && sudo ldconfig` for mbelib only); needs `libpulse-dev libsndfile1-dev libncurses-dev libcodec2-dev` |
 | JS8 | `js8call`: the [JS8Call-improved](https://github.com/JS8Call-improved/JS8Call-improved/releases) AppImage (glibc 2.39+, e.g. Debian trixie) linked as `~/.local/bin/js8call`, or `sudo apt install js8call` (2.2). Setup is in shack's Help |
 | FT4, FT8, WSPR | `jt9` and `wsprd` from `sudo apt install wsjtx` |
 
