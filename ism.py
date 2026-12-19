@@ -67,6 +67,30 @@ def decode(name):
 	return seen
 # decode
 
+'''-------------------------------------------------------------------
+	a line per device (model, ID, channel) with its last reading
+	noise makes up a message now and then, once and in one slice; a real device is heard in the neighbouring slice too, or again later
+-------------------------------------------------------------------'''
+
+def show(seen):
+	devs = defaultdict(list)		# (model, id, channel): [(time, slice centre, reading)]
+	for msg, hits in seen.items():
+		d = json.loads(msg)
+		key = tuple(str(d.pop(k, '')) for k in ('model', 'id', 'channel'))
+		devs[key] += [(t, c, d) for t, c in hits]
+	for title, sure in (('', True), ('\nheard once, in one slice: may be noise', False)):
+		rows = [(k, sorted(v, key=lambda x: x[0])) for k, v in devs.items() if (len(v) > 1) == sure]
+		if title and rows:
+			print(title)
+		for (model, ident, ch), v in sorted(rows, key=lambda x: x[1][0][0]):
+			times = sorted({round(t) for t, c, d in v})
+			off = sorted(c for t, c, d in v)[len(v) // 2] / 1000
+			print(f"{times[0]:4d} s  x{len(times):<3} {off:+5.0f} kHz  {model:20} {'id ' + ident if ident else '':10} {'ch ' + ch if ch else '':6} " + '  '.join(f'{k} {x}' for k, x in v[-1][2].items() if k not in ('mic', 'test', 'button', 'raw_message', 'message_type')))
+	if not devs:
+		print('nothing decoded')
+	return
+# show
+
 def main():
 	names = [Path(x) for x in sys.argv[1:]] or sorted(Path('/tmp').glob('*.cs16'), key=lambda p: p.stat().st_mtime)[-1:]
 	if not names or not names[0].is_file():
@@ -75,19 +99,7 @@ def main():
 		return print('no rtl_433: sudo apt install rtl-433')
 	print(names[0])
 	seen = decode(names[0])
-	sure, doubt = [], []		# noise makes up a message now and then, in one slice only; a real one is heard in its neighbour too, or again later
-	for msg, hits in sorted(seen.items(), key=lambda x: min(x[1])):
-		(sure if len(hits) > 1 else doubt).append((json.loads(msg), hits))
-	for title, rows in (('', sure), ('\nheard once, in one slice: may be noise', doubt)):
-		if title and rows:
-			print(title)
-		for d, hits in rows:
-			model = d.pop('model', '?')
-			times = sorted({round(t) for t, c in hits})
-			off = sorted(c for t, c in hits)[len(hits) // 2] / 1000
-			print(f"{min(times):4d} s  x{len(times):<3} {off:+5.0f} kHz  {model:24} " + '  '.join(f'{k} {v}' for k, v in d.items()))
-	if not seen:
-		print('nothing decoded')
+	show(seen)
 	return
 # main
 
