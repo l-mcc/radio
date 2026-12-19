@@ -36,7 +36,7 @@ HELP = '''
 <h3>RSPdx</h3>
 <table cellspacing="4">
 <tr><td><b>Mode</b></td><td>LSB, USB, AM, NBFM (voice FM: NOAA weather, repeaters, 2 m packet), WBFM (broadcast FM). LSB-D and USB-D are LSB and USB here (a receiver has no data mode); they're there so bookmarks saved on a transceiver in a data mode work on the RSPdx too, and the RSPdx keeps showing the -D</td></tr>
-<tr><td><b>Volume</b></td><td>0 to 1. Mute takes it to 0, click again for where it was (turning Volume up unmutes too; bookmarks keep the unmuted level). Every radio has it</td></tr>
+<tr><td><b>Volume</b></td><td>0 to 1. Mute takes it to 0, click again for where it was (turning Volume up unmutes too). Remembered, with the level to go back to, when shack closes and in bookmarks. Every radio has it</td></tr>
 <tr><td><b>Squelch</b></td><td>-120 to -20 dBFS, any mode: the speaker stays quiet while Signal reads below it (opens at the setting, closes 2 dB under it 0.3 s later). Set it a few dB over what Signal reads on an empty channel. Off at the bottom. Digital out (the decoders) is never squelched. Kept in bookmarks. On beside it (every radio) switches squelch off (the box to its bottom) and back to the level it had</td></tr>
 <tr><td><b>AGC</b></td><td>SSB only (AM levels itself on the carrier). Fast: back up in 100 ms; Mid: holds 0.5 s, back up in 0.5 s; Slow: holds 1 s, back up in 2 s (steadier for FT8, JS8, WSPR); Off: the gain stays where it was when you switched it off, so set the level with IF reduction. Kept in bookmarks</td></tr>
 <tr><td><b>IF reduction</b></td><td>20-59 dB; more = less gain</td></tr>
@@ -3735,6 +3735,7 @@ class Shack(QMainWindow):
 		self.mute = QPushButton('Mute', checkable=True, toolTip='Volume to 0; click again for where it was. Turning the volume up unmutes')
 		self.mute.clicked.connect(self.muted)
 		self.unmute, self.mute_at = 0.0, 0.0		# the volume to go back to; when Mute went on
+		self.name = ''		# the open radio (the Radio box may already show the next one)
 		self.sq = QSpinBox(minimum=0, maximum=5, keyboardTracking=False, toolTip='The radio\'s squelch for this VFO: 0 = always open, 5 = strong signals only')		# TH-D75
 		self.sq.valueChanged.connect(lambda v: self.rig and (self.rig.set('sql', round(v * 2.55)) if isinstance(self.rig, civ.Rig) else self.rig.set('sq', v)))		# CI-V: % -> 0-255
 		self.sq.valueChanged.connect(self.sq_shown)
@@ -4294,7 +4295,10 @@ class Shack(QMainWindow):
 	def open_rx(self):
 		if not Path(self.a.rspdx).is_file():
 			return self.oops(f"Can't find rspdx at {self.a.rspdx}.\n\nIs it built? (./build.sh)")
-		self.rig = Rspdx(self.a.rspdx, self.got.emit, self.bm.last('RSPdx'))
+		last = self.bm.last('RSPdx')
+		if last:
+			last = (last[0], last[1], self.mute_back(last[2], 10))		# rspdx takes a few seconds to start, and first reports a volume of its own
+		self.rig = Rspdx(self.a.rspdx, self.got.emit, last)
 		self.smeter.setRange(-100, -40)		# the TUI's signal scale, dBFS in the passband
 		self.sq_range(*Rspdx.SQ, 'Off', 'Speaker squelch, dBFS: quiet while Signal reads below this. Set it a few dB over an empty channel. Bottom = Off. Digital out is never squelched')
 		self.agcs = Rspdx.AGCS
@@ -4379,6 +4383,12 @@ class Shack(QMainWindow):
 		for w in live:
 			w.setEnabled(True)		# a mode may grey some out again (bandwidth outside SSB...)
 		self.only(live)
+		self.name = name
+		v = self.bm.pref(f'mute {name}') if name != 'RSPdx' else None		# left muted: the radio itself is still at 0 (the RSPdx: open_rx)
+		if v is not None:
+			self.mute_back({'v': v, 'mute': 1})
+		return
+	# show_radio
 
 	'''-------------------------------------------------------------------
 		show just the controls this radio has, with their row labels
@@ -4411,6 +4421,16 @@ class Shack(QMainWindow):
 			self.vol.setValue(self.unmute)
 		return
 	# muted
+
+	def mute_back(self, s, wait=0):		# settings about to go to the radio -> the same with the volume to send: 0 if they were saved muted. Sets the Mute button; none kept (older bookmarks) = not muted
+		if 'v' not in s:
+			return s
+		on = bool(s.get('mute'))
+		if on:
+			self.unmute, self.mute_at = s['v'], time.monotonic() + wait
+		self.mute.setChecked(on)
+		return {**s, 'v': 0} if on else s
+	# mute_back
 
 	def vol_changed(self, v):		# the Volume box, by hand (or Mute)
 		if v > 0 and self.mute.isChecked():		# turned up while muted: that's unmuting
@@ -4471,6 +4491,8 @@ class Shack(QMainWindow):
 		if self.rig:
 			if isinstance(self.rig, Rspdx) and self.rig.ok:		# start here next time
 				self.bm.set_last('RSPdx', round(self.rig.state['mhz'] * 1e6), self.rig.mode(), self.settings())
+			elif not isinstance(self.rig, Rspdx) and self.name:
+				self.bm.set_pref(f'mute {self.name}', self.unmute if self.mute.isChecked() else None)
 			if isinstance(self.rig, (civ.Rig, cat.Rig)) and (self.rig.tx or self.pttb.isChecked()):		# the button may be ahead of the radio's report
 				self.rig.ptt(False)
 			if isinstance(self.rig, civ.Rig) and self.wfb.isChecked():
@@ -5721,12 +5743,14 @@ class Shack(QMainWindow):
 	def settings(self):
 		if isinstance(self.rig, Rspdx):
 			s = self.rig.settings()
-			if self.mute.isChecked() and 'v' in s:		# a bookmark keeps the volume Mute goes back to
-				s['v'] = self.unmute
+			if 'v' in s:
+				s['mute'] = int(self.mute.isChecked())
+				if s['mute']:		# 'v': the volume Mute goes back to
+					s['v'] = self.unmute
 			return s
 		if isinstance(self.rig, d75.Rig):		# the band it's on, nothing else yet
 			return {'vfo': self.rig.vfo}
-		s = {'v': self.unmute if self.mute.isChecked() else self.vol.value(), 'rfg': self.rfg.value(), 'nbl': self.lvl['nb'].value(), 'nrl': self.lvl['nr'].value(), **{k: int(self.sw[k].isChecked()) for k in ('nb', 'nr')}}
+		s = {'v': self.unmute if self.mute.isChecked() else self.vol.value(), 'mute': int(self.mute.isChecked()), 'rfg': self.rfg.value(), 'nbl': self.lvl['nb'].value(), 'nrl': self.lvl['nr'].value(), **{k: int(self.sw[k].isChecked()) for k in ('nb', 'nr')}}
 		if isinstance(self.rig, cat.Rig):
 			s.update(pa=self.pa.currentIndex(), ra=self.ra.currentIndex(), roof=self.roof.currentText())
 		else:
@@ -5741,6 +5765,7 @@ class Shack(QMainWindow):
 	# settings
 
 	def apply(self, mode, s):
+		s = self.mute_back(s)
 		if isinstance(self.rig, Rspdx):
 			return self.rig.apply(mode, s)
 		for k, v in s.items():
