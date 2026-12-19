@@ -13,6 +13,7 @@ Developed on Debian 12 (bookworm). Other recent Debian/Ubuntu/Mint should work.
 | `decode.py` | RTTY, CW, PSK31, Olivia/Contestia decoders (used by shack; also runs on its own) |
 | `rspdx` (`*.cpp`) | C++ receiver for the SDRplay RSPdx, run by shack. Only needed if you have one |
 | `pvara.py` | VARA log (`vara.log`) -> one readable line per transmission |
+| `ism.py` | shack I/Q recording made around 433.92 MHz -> the weather sensors, tire pressure, remotes... `rtl_433` can decode in it (`sudo apt install rtl-433`) |
 | `rms.py` | Winlink RMS gateway list -> `rms.db` (SQLite), with distance/bearing |
 | `styles.py`, `consts.py`, `utils.py` | shared bits |
 
