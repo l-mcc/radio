@@ -1815,10 +1815,10 @@ class Dsd(Helper):		# DMR voice by dsd-fme, which plays it on the default sound 
 
 	def info(self):
 		now = time.time()
-		talk = [f'slot {s}: TG {c[2]}  ID {c[3]}' for s, c in sorted(self.on.items()) if now - c[1] < 1]
+		talk = [f'TG {c[2]}  ID {c[3]}  slot {s}' for s, c in sorted(self.on.items()) if now - c[1] < 1]
 		if talk:
-			return 'talking   ' + '   '.join(talk)
-		return 'dsd-fme listening (NBFM)' + (f'   color code {self.cc}, heard {now - self.heard:.0f} s ago' if self.heard else '')
+			return '   '.join(talk)
+		return f'idle, color code {self.cc}, heard {now - self.heard:.0f} s ago' if self.heard else 'listening (needs NBFM)'		# short: the row has room for about 36 characters
 	# info
 
 # class Dsd
